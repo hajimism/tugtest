@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ct, project } from "./helpers.ts";
 
-// Tests here run ct, which runs bun test many times; under load that takes more than 5 s.
 setDefaultTimeout(120_000);
 
 const FILES = {
@@ -11,6 +10,13 @@ const FILES = {
   store.set(v);
   log(v);
 }
+
+export function ordered(steps: string[]) {
+  stepA(steps);
+  stepB(steps);
+}
+function stepA(steps: string[]) { steps.push("A"); }
+function stepB(steps: string[]) { steps.push("B"); }
 
 export function unused(x: number) {
   return x * 2;
@@ -44,7 +50,7 @@ export function script(): string {
 console.log(greet(process.argv[2] ?? ""));
 `,
   "tests/app.test.ts": `import { describe, expect, test } from "bun:test";
-import { either, ready, save, script } from "../src/app.ts";
+import { either, ordered, ready, save, script } from "../src/app.ts";
 
 describe("save", () => {
   test("stores the value", () => {
@@ -52,6 +58,12 @@ describe("save", () => {
     save({ set: (v) => { got = v; } }, () => {}, 3);
     expect(got).toBe(3);
   });
+});
+
+test("ordered runs A before B", () => {
+  const steps: string[] = [];
+  ordered(steps);
+  expect(steps).toEqual(["A", "B"]);
 });
 
 describe("either", () => {
@@ -82,74 +94,87 @@ test("greets by name", () => {
   expect(r.stdout.toString().trim()).toBe("hi bob");
 });
 `,
-  "confidence/app.yaml": `area: app
+  "tug/app.yaml": `area: app
 claims:
   save#stores:
-    text: 保存すると、値を入れ物に入れる
+    text: Saving puts the value into store
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#save
         code: store.set(v);
     tests: [tests/app.test.ts > save > stores the value]
   save#logs:
-    text: 保存すると、値を記録する
+    text: Saving logs the value
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#save
         code: log(v);
     tests: [tests/app.test.ts > save > stores the value]
-  unused#doubles:
-    text: 2 倍にする
+  ordered#ab:
+    text: stepA runs before stepB
     source: impl
-    joins:
+    seams:
+      - in: src/app.ts#ordered
+        order: [stepA, stepB]
+    tests: [tests/app.test.ts > ordered runs A before B]
+  unused#doubles:
+    text: Doubles x
+    source: impl
+    seams:
       - in: src/app.ts#unused
         code: return x * 2;
     tests: [tests/app.test.ts > save > stores the value]
   either#both:
-    text: どちらかが真なら 1
+    text: Returns 1 when either is true
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#either
         code: if (a || b) {
     tests: [tests/app.test.ts > either]
   greet#cli:
-    text: CLI は名前で挨拶する
+    text: CLI greets by name
     source: impl
-    joins:
+    seams:
       - in: src/greet.ts#greet
         code: return "hi " + name;
     tests: [tests/cli.test.ts > greets by name]
   script#calls-go:
-    text: ページに go があれば呼ぶ
+    text: Script calls go when present
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#script
         code: "    go();\\n"
     tests: [tests/app.test.ts > the script calls go when there is one]
   ready#resolves:
-    text: 用意ができたら知らせる
+    text: Resolves when ready
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#ready
         code: signal.resolve();
     tests: [tests/app.test.ts > ready resolves]
   broken#already:
-    text: 落ちるテスト
+    text: Already failing test
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#save
         code: store.set(v);
     tests: [tests/app.test.ts > is broken already]
   none#untested:
-    text: テストがない
+    text: Unreached claim with omitted tests
     source: impl
-    joins:
-      - in: src/app.ts#save
-        code: store.set(v);
+    seams:
+      - in: src/app.ts#unused
+        code: return x * 2;
+  auto#resolved:
+    text: Thin ledger claim auto-resolves covering tests at runtime
+    source: impl
+    seams:
+      - in: src/greet.ts#greet
+        code: return "hi " + name;
   invalid#only:
-    text: 構文の通らない壊し方だけ
+    text: Only an invalid break
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#save
         code: store.set(v);
         generate: false
@@ -185,9 +210,9 @@ type Json = {
   }[];
 };
 
-describe("ct prove", () => {
+describe("tug prove", () => {
   const root = project(FILES, { commit: true });
-  const r = ct(root, "prove", "--json");
+  const r = ct(root, "prove", "--jobs", "2", "--json");
   const out = JSON.parse(r.out) as Json;
   const claim = (id: string) => {
     const c = out.claims.find((x) => x.id === `app/${id}`);
@@ -195,7 +220,7 @@ describe("ct prove", () => {
     return c;
   };
 
-  test("runs, and exits 1 because not every claim is held", () => {
+  test("runs in parallel, and exits 1 because not every claim is held", () => {
     expect(r.code).toBe(1);
     expect(out.version).toBe(1);
   });
@@ -210,7 +235,7 @@ describe("ct prove", () => {
         replaces: "store.set(v);",
         with: "",
         from: "generated",
-        doing: "消して",
+        doing: "deleting it",
         outcome: "detected",
         ms: expect.any(Number),
         runs: 2,
@@ -225,14 +250,28 @@ describe("ct prove", () => {
     ]);
   });
 
-  test("a reached join whose break no test notices survives", () => {
+  test("order seams are proved by swapping adjacent calls", () => {
+    const c = claim("ordered#ab");
+    expect(c.state).toBe("held");
+    expect(c.joins[0]?.breaks[0]).toMatchObject({
+      kind: "swap-order",
+      outcome: "detected",
+    });
+  });
+
+  test("thin ledger claim omitting tests: auto-resolves covering tests at runtime", () => {
+    const c = claim("auto#resolved");
+    expect(c.state).toBe("held");
+  });
+
+  test("a reached seam whose break no test notices survives", () => {
     const c = claim("save#logs");
     expect(c.state).toBe("survived");
     expect(c.joins[0]?.reached).toBe(true);
     expect(c.joins[0]?.breaks.map((b) => b.outcome)).toEqual(["survived"]);
   });
 
-  test("a join no test reaches is unreached, and is not broken", () => {
+  test("a seam no test reaches is unreached, and is not broken", () => {
     const c = claim("unused#doubles");
     expect(c.state).toBe("unreached");
     expect(c.joins[0]?.breaks).toEqual([]);
@@ -265,12 +304,12 @@ describe("ct prove", () => {
   test("tests that fail with nothing broken leave the claim undetermined, naming them", () => {
     const c = claim("broken#already");
     expect(c.state).toBe("undetermined");
-    expect(c.reason).toContain("変更前のコードでも");
+    expect(c.reason).toContain("tests fail even without any break");
     expect(c.failing?.map((f) => f.test)).toEqual(["is broken already"]);
   });
 
-  test("a claim with no test is untested", () => {
-    expect(claim("none#untested").state).toBe("untested");
+  test("a thin ledger claim with omitted tests and no runtime reach is unreached", () => {
+    expect(claim("none#untested").state).toBe("unreached");
   });
 
   test("with generate: false and only an invalid break, there is no valid break", () => {
@@ -283,15 +322,15 @@ describe("ct prove", () => {
     expect(readFileSync(join(root, "src/app.ts"), "utf8")).toBe(FILES["src/app.ts"]);
   });
 
-  test("keeps the results by claim in .ct/results.json", () => {
-    const saved = JSON.parse(readFileSync(join(root, ".ct/results.json"), "utf8"));
+  test("keeps the results by claim in .tug/results.json", () => {
+    const saved = JSON.parse(readFileSync(join(root, ".tug/results.json"), "utf8"));
     expect(saved.version).toBe(1);
-    expect(Object.keys(saved.claims)).toHaveLength(10);
+    expect(Object.keys(saved.claims)).toHaveLength(12);
     expect(saved.claims["app/save#stores"]).toMatchObject({ state: "held" });
   });
 });
 
-describe("ct prove, narrowed", () => {
+describe("tug prove, narrowed", () => {
   test("proving one claim updates that claim's result and keeps the others", () => {
     const root = project(FILES, { commit: true });
     expect(ct(root, "prove", "save#logs", "--json").code).toBe(1);
@@ -300,7 +339,7 @@ describe("ct prove, narrowed", () => {
     expect(r.out).toContain("app/save#stores");
     expect(r.out).toContain("●");
     expect(r.out).not.toContain("save#logs");
-    const saved = JSON.parse(readFileSync(join(root, ".ct/results.json"), "utf8"));
+    const saved = JSON.parse(readFileSync(join(root, ".tug/results.json"), "utf8"));
     expect(Object.keys(saved.claims).sort()).toEqual(["app/save#logs", "app/save#stores"]);
   });
 

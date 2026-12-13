@@ -1,0 +1,187 @@
+name: "tugtest — Seam Verification & AI Anti-Tampering Gate"
+description: "Run <1s static test-integrity audit and per-claim seam ratchet with holdout breaks in CI."
+
+inputs:
+  base:
+    description: "Git ref to compare PR changes against (default: origin/<base_ref> or origin/main)."
+    required: false
+    default: ""
+  seed:
+    description: "Secret seed for CI holdout seam breaks (TUG_SEED)."
+    required: false
+    default: ""
+  baseline:
+    description: "Path to the guard baseline JSON file."
+    required: false
+    default: ".tug/baseline.json"
+  require-baseline:
+    description: "Fail closed if the baseline file is missing or unreadable."
+    required: false
+    default: "false"
+  runner:
+    description: "Test runner mode: auto, bun, vitest, jest, or playwright."
+    required: false
+    default: "auto"
+  jobs:
+    description: "Parallel worker count for seam verification."
+    required: false
+    default: "4"
+  audit:
+    description: "Run `<1s` static test-integrity & PR anti-tampering check (`tug audit`)."
+    required: false
+    default: "true"
+  audit-strict:
+    description: "Treat audit warnings as errors."
+    required: false
+    default: "false"
+  guard:
+    description: "Run `tug check` and `tug guard` when a ledger exists in tug/ or confidence/."
+    required: false
+    default: "true"
+  comment:
+    description: "Post or update a PR comment with the tug guard report."
+    required: false
+    default: "true"
+  bun-version:
+    description: "Bun version to install."
+    required: false
+    default: "1.4.4"
+  working-directory:
+    description: "Project root directory to verify."
+    required: false
+    default: "."
+
+outputs:
+  audit-ok:
+    description: "Whether `tug audit` passed (true/false/skipped)."
+    value: ${{ steps.audit.outputs.ok }}
+  guard-ok:
+    description: "Whether `tug guard` passed (true/false/skipped)."
+    value: ${{ steps.guard.outputs.ok }}
+  comment-file:
+    description: "Path to the generated Markdown PR comment file (if created)."
+    value: ${{ steps.guard.outputs.comment-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Install tugtest dependencies
+      shell: bash
+      run: bun install --frozen-lockfile --cwd "${{ github.action_path }}"
+
+    - name: Resolve base ref
+      id: ref
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        if [ -n "${{ inputs.base }}" ]; then
+          BASE="${{ inputs.base }}"
+        elif [ -n "${{ github.base_ref }}" ]; then
+          BASE="origin/${{ github.base_ref }}"
+        else
+          BASE="origin/main"
+        fi
+        echo "base=$BASE" >> "$GITHUB_OUTPUT"
+
+    - name: Restore tugtest baseline cache
+      if: ${{ inputs.guard == 'true' }}
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.working-directory }}/${{ inputs.baseline }}
+        key: tug-baseline-${{ github.ref_name }}-${{ github.sha }}
+        restore-keys: |
+          tug-baseline-${{ github.base_ref }}-
+          tug-baseline-main-
+          tug-baseline-
+
+    - name: Run tug audit (static test-integrity & anti-tampering)
+      id: audit
+      if: ${{ inputs.audit == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        ARGS=("audit")
+        if git rev-parse --verify --quiet "${{ steps.ref.outputs.base }}^{commit}" >/dev/null 2>&1; then
+          ARGS+=("--diff" "${{ steps.ref.outputs.base }}")
+        fi
+        if [ "${{ inputs.audit-strict }}" = "true" ]; then
+          ARGS+=("--strict")
+        fi
+        if bun "${{ github.action_path }}/src/cli.ts" "${ARGS[@]}"; then
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+          exit 1
+        fi
+
+    - name: Run tug check & tug guard (seam ratchet)
+      id: guard
+      if: ${{ inputs.guard == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TUG_SEED: ${{ inputs.seed }}
+      run: |
+        if ! compgen -G "tug/*.yaml" >/dev/null && ! compgen -G "confidence/*.yaml" >/dev/null; then
+          echo "No tug/*.yaml or confidence/*.yaml ledger found; skipping tug guard."
+          echo "ok=skipped" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        mkdir -p .tug
+        CHECK_ARGS=("check")
+        GUARD_ARGS=("guard" "--baseline" "${{ inputs.baseline }}" "--out" ".tug/guard.json" "--comment" ".tug/comment.md" "--runner" "${{ inputs.runner }}" "--jobs" "${{ inputs.jobs }}")
+
+        if git rev-parse --verify --quiet "${{ steps.ref.outputs.base }}^{commit}" >/dev/null 2>&1; then
+          CHECK_ARGS+=("--base" "${{ steps.ref.outputs.base }}")
+          GUARD_ARGS+=("--base" "${{ steps.ref.outputs.base }}")
+        fi
+        if [ "${{ inputs.require-baseline }}" = "true" ]; then
+          GUARD_ARGS+=("--require-baseline")
+        fi
+
+        bun "${{ github.action_path }}/src/cli.ts" "${CHECK_ARGS[@]}"
+
+        set +e
+        bun "${{ github.action_path }}/src/cli.ts" "${GUARD_ARGS[@]}"
+        CODE=$?
+        set -e
+
+        echo "comment-file=.tug/comment.md" >> "$GITHUB_OUTPUT"
+
+        # On default-branch pushes, promote the fresh guard result to become the cached baseline.
+        if [ "${{ github.event_name }}" = "push" ] && [ -f ".tug/guard.json" ]; then
+          cp .tug/guard.json "${{ inputs.baseline }}"
+        fi
+
+        if [ "$CODE" -eq 0 ]; then
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+          exit "$CODE"
+        fi
+
+    - name: Post or update PR comment
+      if: ${{ always() && inputs.comment == 'true' && github.event_name == 'pull_request' && steps.guard.outputs.comment-file != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        FILE="${{ steps.guard.outputs.comment-file }}"
+        [ -f "$FILE" ] || exit 0
+        MARKER="<!-- tugtest-guard -->"
+        BODY="${MARKER}"$'\n'"$(cat "$FILE")"
+        PR_NUMBER="${{ github.event.pull_request.number }}"
+        EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+          --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1 || true)
+        if [ -n "$EXISTING" ]; then
+          gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING}" -f body="$BODY" >/dev/null
+        else
+          gh pr comment "$PR_NUMBER" --body "$BODY" >/dev/null
+        fi

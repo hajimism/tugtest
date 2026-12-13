@@ -1,6 +1,6 @@
-// The copy of the project that ct breaks: its files as they are now, committed or not, in a
-// temporary directory, with node_modules linked rather than copied. The project itself, and its
-// .git, are never written to.
+// The isolated copy of the project that tug breaks: its files as they are now, committed or not,
+// in a temporary directory, with node_modules linked rather than copied. The project itself, and
+// its .git, are never written to.
 import {
   cpSync,
   existsSync,
@@ -25,7 +25,7 @@ export type Copy = {
   remove: () => void;
 };
 
-const SKIP = new Set(["node_modules", ".git", ".ct"]);
+const SKIP = new Set(["node_modules", ".git", ".ct", ".tug"]);
 
 function git(cwd: string, args: string[]): string | undefined {
   const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
@@ -43,18 +43,31 @@ function walk(root: string, dir = ""): string[] {
   return out;
 }
 
-/** Directories whose node_modules a test may resolve from: the root and its workspaces. */
+/** Directories whose node_modules a test may resolve from: root, package.json workspaces, and pnpm-workspace.yaml. */
 function moduleDirs(root: string): string[] {
-  const dirs = [""];
+  const dirs = new Set<string>([""]);
+  const patterns: string[] = [];
   try {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     const ws: unknown = Array.isArray(pkg.workspaces) ? pkg.workspaces : pkg.workspaces?.packages;
     if (Array.isArray(ws))
-      for (const w of ws)
-        if (typeof w === "string")
-          for (const d of new Bun.Glob(w).scanSync({ cwd: root, onlyFiles: false })) dirs.push(d);
+      for (const w of ws) if (typeof w === "string" && !w.startsWith("!")) patterns.push(w);
   } catch {}
-  return dirs;
+  try {
+    const pnpmPath = join(root, "pnpm-workspace.yaml");
+    if (existsSync(pnpmPath)) {
+      const doc = Bun.YAML.parse(readFileSync(pnpmPath, "utf8")) as { packages?: unknown };
+      if (Array.isArray(doc?.packages))
+        for (const w of doc.packages)
+          if (typeof w === "string" && !w.startsWith("!")) patterns.push(w);
+    }
+  } catch {}
+  for (const w of patterns) {
+    try {
+      for (const d of new Bun.Glob(w).scanSync({ cwd: root, onlyFiles: false })) dirs.add(d);
+    } catch {}
+  }
+  return [...dirs];
 }
 
 const live = new Set<() => void>();
@@ -76,12 +89,12 @@ function removeOnExit(remove: () => void): void {
 
 export function makeCopy(root: string, opts: { keep?: boolean } = {}): Copy {
   const listed = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-  // A tracked file deleted in the working tree is listed too; it is skipped below.
   const files = listed === undefined ? walk(root) : listed.split("\0").filter(Boolean);
   const commit = git(root, ["rev-parse", "HEAD"])?.trim();
   const status = git(root, ["status", "--porcelain"]);
-  const dir = mkdtempSync(join(tmpdir(), "ct-copy-"));
+  const dir = mkdtempSync(join(tmpdir(), "tug-copy-"));
   const copy = join(dir, "project");
+  mkdirSync(copy, { recursive: true });
   for (const f of files) {
     const from = join(root, f);
     const to = join(copy, f);

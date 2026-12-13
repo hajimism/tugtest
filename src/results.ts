@@ -1,10 +1,12 @@
-// What prove prints, and .ct/results.json: the latest result of each claim, updated claim by claim.
+// Local state under .tug/: claim-by-claim prove results and disclosed hidden breaks for local repro.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Claim } from "./ledger.ts";
 import { type ClaimResult, type ClaimState, type Proof, sha256 } from "./prove.ts";
 
-export const RESULTS = ".ct/results.json";
+export const STATE_DIR = ".tug";
+export const RESULTS = `${STATE_DIR}/results.json`;
+export const DISCLOSED = `${STATE_DIR}/disclosed.json`;
 
 export type SavedClaim = {
   state: ClaimState;
@@ -18,11 +20,27 @@ export type SavedClaim = {
 
 export type Results = { version: 1; claims: Record<string, SavedClaim> };
 
+export type DisclosedBreak = {
+  claim: string;
+  in: string;
+  code: string;
+  kind: string;
+  replaces: string;
+  with: string;
+  doing: string;
+};
+
+export type DisclosedFile = { version: 1; breaks: DisclosedBreak[] };
+
 export function readResults(root: string): Results {
   const f = join(root, RESULTS);
   if (!existsSync(f)) return { version: 1, claims: {} };
-  const r = JSON.parse(readFileSync(f, "utf8")) as Results;
-  return r.version === 1 ? r : { version: 1, claims: {} };
+  try {
+    const r = JSON.parse(readFileSync(f, "utf8")) as Results;
+    return r.version === 1 ? r : { version: 1, claims: {} };
+  } catch {
+    return { version: 1, claims: {} };
+  }
 }
 
 /** Only the claims in `p` are replaced; the others keep their last result. */
@@ -47,8 +65,26 @@ export function saveResults(root: string, p: Proof, claims: Claim[]): void {
   const sorted: Results = { version: 1, claims: {} };
   for (const k of Object.keys(saved.claims).sort())
     sorted.claims[k] = saved.claims[k] as SavedClaim;
-  mkdirSync(join(root, ".ct"), { recursive: true });
+  mkdirSync(join(root, STATE_DIR), { recursive: true });
   writeFileSync(join(root, RESULTS), `${JSON.stringify(sorted, null, 2)}\n`);
+}
+
+export function readDisclosed(root: string): DisclosedBreak[] {
+  const f = join(root, DISCLOSED);
+  if (!existsSync(f)) return [];
+  try {
+    const doc = JSON.parse(readFileSync(f, "utf8")) as DisclosedFile;
+    return doc.version === 1 && Array.isArray(doc.breaks) ? doc.breaks : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDisclosed(root: string, breaks: DisclosedBreak[]): void {
+  const f = join(root, DISCLOSED);
+  mkdirSync(dirname(f), { recursive: true });
+  const doc: DisclosedFile = { version: 1, breaks };
+  writeFileSync(f, `${JSON.stringify(doc, null, 2)}\n`);
 }
 
 export const MARK: Record<ClaimState, string> = {
@@ -76,33 +112,32 @@ export function formatProof(p: Proof): string {
     const detected = breaks.filter((b) => b.outcome === "detected").length;
     let detail: string;
     const more: string[] = [];
-    if (c.state === "untested") detail = "テストがない";
+    if (c.state === "untested") detail = "untested (no test files found)";
     else if (c.state === "unreached")
-      detail = `${c.joins
+      detail = `unreached: ${c.joins
         .filter((j) => !j.reached)
         .map((j) => j.in)
-        .join("、")} に到達なし`;
-    else if (c.state === "held") detail = `検出 ${detected}/${breaks.length}`;
+        .join(", ")}`;
+    else if (c.state === "held") detail = `detected ${detected}/${breaks.length}`;
     else if (c.state === "survived") {
       const surv = breaks.filter((b) => b.outcome === "survived");
-      detail = `生存 ${surv.length}/${breaks.length}`;
+      detail = `survived ${surv.length}/${breaks.length}`;
       for (const b of surv)
-        more.push(`「${oneLine(b.replaces)}」→「${oneLine(b.with) || "（消す）"}」でも落ちない`);
+        more.push(
+          `"${oneLine(b.replaces)}" -> "${oneLine(b.with) || "(deleted)"}" survived (${b.doing})`,
+        );
     } else {
-      detail = c.reason ?? "判定不能";
-      for (const f of c.failing ?? []) more.push(`落ちたテスト: ${f.test}`);
+      detail = c.reason ?? "undetermined";
+      for (const f of c.failing ?? []) more.push(`failing test: ${f.test}`);
       for (const b of breaks.filter((x) => x.outcome !== "detected" && x.outcome !== "survived"))
         more.push(
-          `${b.outcome}: 「${oneLine(b.replaces)}」→「${oneLine(b.with) || "（消す）"}」 ${b.note ?? ""}`.trimEnd(),
+          `${b.outcome}: "${oneLine(b.replaces)}" -> "${oneLine(b.with) || "(deleted)"}" ${b.note ?? ""}`.trimEnd(),
         );
     }
     lines.push(`${pad(c.id, w)}${MARK[c.state]}  ${detail}`);
     for (const m of more) lines.push(`${indent}${m}`);
   }
   const s = Math.round(p.ms / 1000);
-  lines.push(
-    "",
-    `主張 ${p.claims.length} 件、テストの実行 ${p.testRuns} 回、${Math.floor(s / 60)}分${s % 60}秒`,
-  );
+  lines.push("", `${p.claims.length} claim(s), ${p.testRuns} test run(s), ${s}s`);
   return lines.join("\n");
 }

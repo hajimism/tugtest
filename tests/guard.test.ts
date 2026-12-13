@@ -3,12 +3,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, project, write } from "./helpers.ts";
 
-// Each test proves the project two or three times.
 setDefaultTimeout(120_000);
 
 const CLI = join(import.meta.dir, "../src/cli.ts");
 
-function ct(cwd: string, env: Record<string, string>, ...args: string[]) {
+function tug(cwd: string, env: Record<string, string>, ...args: string[]) {
   const r = Bun.spawnSync(["bun", CLI, ...args], {
     cwd,
     env: { ...process.env, ...env },
@@ -38,23 +37,23 @@ test("stores the value under k", () => {
 const LEDGER = `area: app
 claims:
   save#stores:
-    text: 保存すると、値を k に入れる
+    text: Saving puts the value under k
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#save
         code: store.set("k", v);
     tests: [tests/app.test.ts > stores the value under k]
   save#logs:
-    text: 保存すると、値を記録する
+    text: Saving logs the value
     source: impl
-    joins:
+    seams:
       - in: src/app.ts#save
         code: log(v);
     tests: [tests/app.test.ts > stores the value under k]
   greet#hi:
-    text: 名前で挨拶する
+    text: Greets by name
     source: impl
-    joins:
+    seams:
       - in: src/greet.ts#greet
         code: return "hi " + name;
     tests: [tests/greet.test.ts > greets]
@@ -67,15 +66,14 @@ const FILES = {
 import { greet } from "../src/greet.ts";
 test("greets", () => expect(greet("bob")).toBe("hi bob"));
 `,
-  "confidence/app.yaml": LEDGER,
-  ".gitignore": ".ct/\n",
+  "tug/app.yaml": LEDGER,
+  ".gitignore": ".tug/\n",
 };
 
-const SEED = { CT_SEED: "test-seed" };
+const SEED = { TUG_SEED: "test-seed" };
 
 type Guard = {
   ok: boolean;
-  /** Not printed: read from the --out file. */
   changes: { id: string; change: string; from?: string; to?: string; reasons: string[] }[];
   disclosed: { claim: string; doing: string }[];
   result: {
@@ -90,26 +88,24 @@ type Guard = {
   };
 };
 
-/** What guard wrote to --out (its default), as the `result` of the report. */
 const outFile = (root: string) =>
-  ({ result: JSON.parse(readFileSync(join(root, ".ct/guard.json"), "utf8")) }) as Pick<
+  ({ result: JSON.parse(readFileSync(join(root, ".tug/guard.json"), "utf8")) }) as Pick<
     Guard,
     "result"
   >;
 
-/** A project with a baseline: the guard result of its first commit. */
 function withBaseline() {
   const root = project(FILES, { commit: true });
-  const first = ct(root, SEED, "guard", "--out", ".ct/baseline.json");
+  const first = tug(root, SEED, "guard", "--out", ".tug/baseline.json");
   return { root, first };
 }
 
-describe("ct guard", () => {
-  test("with no baseline, proves everything, passes, and writes the result to be the next baseline", () => {
+describe("tug guard", () => {
+  test("with no baseline, proves everything, passes, and writes the baseline", () => {
     const { root, first } = withBaseline();
     expect(first.code).toBe(0);
-    expect(first.out).toContain("基準がない");
-    const saved = JSON.parse(readFileSync(join(root, ".ct/baseline.json"), "utf8"));
+    expect(first.out).toContain("No baseline found");
+    const saved = JSON.parse(readFileSync(join(root, ".tug/baseline.json"), "utf8"));
     expect(Object.keys(saved.claims).sort()).toEqual([
       "app/greet#hi",
       "app/save#logs",
@@ -118,36 +114,43 @@ describe("ct guard", () => {
     expect(saved.seeded).toBe(true);
   });
 
-  test("applies at most two hidden breaks a join, the same ones for the same seed and code", () => {
+  test("--require-baseline fails closed when the baseline file is missing", () => {
+    const root = project(FILES, { commit: true });
+    const r = tug(root, SEED, "guard", "--require-baseline");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("baseline is missing");
+  });
+
+  test("applies at most two hidden breaks a seam, deterministically for the same seed and code", () => {
     const { root } = withBaseline();
-    const a = JSON.parse(readFileSync(join(root, ".ct/baseline.json"), "utf8"));
+    const a = JSON.parse(readFileSync(join(root, ".tug/baseline.json"), "utf8"));
     const hidden = (g: Guard["result"], id: string) =>
       g.claims[id]?.result.joins.flatMap((j) => j.breaks).filter((b) => b.from === "hidden") ?? [];
     expect(hidden(a, "app/save#stores").length).toBeGreaterThan(0);
     expect(hidden(a, "app/save#stores").length).toBeLessThanOrEqual(2);
-    ct(root, SEED, "guard", "--all", "--baseline", ".ct/none.json", "--out", ".ct/again.json");
-    const b = JSON.parse(readFileSync(join(root, ".ct/again.json"), "utf8"));
+    tug(root, SEED, "guard", "--all", "--baseline", ".tug/none.json", "--out", ".tug/again.json");
+    const b = JSON.parse(readFileSync(join(root, ".tug/again.json"), "utf8"));
     expect(
       JSON.stringify(hidden(b, "app/save#stores").map((x) => (x as { with?: string }).with)),
     ).toBe(JSON.stringify(hidden(a, "app/save#stores").map((x) => (x as { with?: string }).with)));
   });
 
-  test("the hidden breaks are never printed, only written to --out", () => {
+  test("hidden breaks are never printed to stdout, only written to --out", () => {
     const root = project(FILES, { commit: true });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     const hidden = Object.values(outFile(root).result.claims).flatMap((c) =>
       c.result.joins.flatMap((j) => j.breaks).filter((b) => b.from === "hidden"),
     );
     expect(hidden.length).toBeGreaterThan(0);
     expect(r.out).not.toContain('"hidden"');
-    expect(r.err).toContain("（隠した壊し方）");
+    expect(r.err).toContain("(hidden break)");
     expect(r.err).not.toContain("undefined  ");
   });
 
-  test("without CT_SEED, applies no hidden break and says so", () => {
+  test("without TUG_SEED, applies no hidden break and says so", () => {
     const root = project(FILES, { commit: true });
-    const r = ct(root, {}, "guard", "--json");
-    expect(r.err).toContain("CT_SEED");
+    const r = tug(root, {}, "guard", "--json");
+    expect(r.err).toContain("TUG_SEED");
     const g = outFile(root);
     const all = Object.values(g.result.claims).flatMap((c) =>
       c.result.joins.flatMap((j) => j.breaks),
@@ -163,27 +166,24 @@ describe("ct guard", () => {
         "expect(got).toBeDefined();",
       ),
     });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     expect(r.code).toBe(1);
     const g = { ...(JSON.parse(r.out) as Guard), ...outFile(root) };
     expect(g.ok).toBe(false);
     const stores = g.changes.find((c) => c.id === "app/save#stores");
     expect(stores).toMatchObject({ change: "regressed", from: "held" });
-    expect(stores?.reasons.join("\n")).toContain(
-      "基準で検出されていた壊し方が、検出されなくなった",
-    );
+    expect(stores?.reasons.join("\n")).toContain("previously detected break survived twice");
     const generated = g.result.claims["app/save#stores"]?.result.joins[0]?.breaks.find(
       (b) => b.from === "generated",
     );
     expect(generated).toMatchObject({ outcome: "survived", runs: 2 });
-    const text = ct(root, SEED, "guard");
+    const text = tug(root, SEED, "guard");
     expect(text.out).toContain("- app/save#stores");
-    expect(text.out).toContain("● → ◍");
+    expect(text.out).toContain("● -> ◍");
   });
 
-  test("a baseline-detected break that survives once, then is detected, is unstable, not a regression", () => {
+  test("ratchet loophole closed: a held claim degrading to unstable stops CI as a regression", () => {
     const { root } = withBaseline();
-    // Broken, the test passes on its first broken run and fails on the next.
     write(root, {
       "tests/app.test.ts": APP_TEST.replace(
         "expect(got).toEqual({ k: 3 });",
@@ -198,17 +198,17 @@ describe("ct guard", () => {
         'test("stores the value under k", async () => {',
       ),
     });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     const g = { ...(JSON.parse(r.out) as Guard), ...outFile(root) };
     const b = g.result.claims["app/save#stores"]?.result.joins[0]?.breaks.find(
       (x) => x.from === "generated",
     );
     expect(b?.outcome).toBe("unstable");
-    expect(g.changes.find((c) => c.id === "app/save#stores")?.change).not.toBe("regressed");
-    expect(r.code).toBe(0);
+    expect(g.changes.find((c) => c.id === "app/save#stores")?.change).toBe("regressed");
+    expect(r.code).toBe(1);
   });
 
-  test("a baseline-detected break that now only runs out of time is not a regression", () => {
+  test("ratchet loophole closed: a held claim degrading to timeout stops CI as a regression", () => {
     const { root } = withBaseline();
     write(root, {
       "tests/app.test.ts": APP_TEST.replace(
@@ -221,44 +221,42 @@ describe("ct guard", () => {
         )
         .replace(/\n\}\);\n$/, "\n}, 300);\n"),
     });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     const g = { ...(JSON.parse(r.out) as Guard), ...outFile(root) };
     const b = g.result.claims["app/save#stores"]?.result.joins[0]?.breaks.find(
       (x) => x.from === "generated",
     );
     expect(b?.outcome).toBe("timeout");
-    expect(r.code).toBe(0);
+    expect(g.changes.find((c) => c.id === "app/save#stores")?.change).toBe("regressed");
+    expect(r.code).toBe(1);
   });
 
-  test("a new break on an unchanged join of a held claim that survives is shown, not a regression", () => {
+  test("a new break on an unchanged seam of a held claim that survives is shown, not a regression", () => {
     const { root } = withBaseline();
     write(root, {
-      "confidence/app.yaml": LEDGER.replace(
+      "tug/app.yaml": LEDGER.replace(
         '        code: store.set("k", v);\n',
         '        code: store.set("k", v);\n        breaks: [\'store.set("k", v); store.set("k", v);\']\n',
       ),
     });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     const g = { ...(JSON.parse(r.out) as Guard), ...outFile(root) };
     expect(g.result.claims["app/save#stores"]?.state).toBe("survived");
     expect(g.changes.find((c) => c.id === "app/save#stores")?.change).not.toBe("regressed");
     expect(r.code).toBe(0);
   });
 
-  test("a held claim whose join's code changed and whose breaks now survive twice is a regression", () => {
+  test("a held claim whose seam code changed and whose breaks now survive twice is a regression", () => {
     const { root } = withBaseline();
     write(root, {
       "src/app.ts": APP.replace('store.set("k", v);', 'store.set("k", v * 1);'),
-      "confidence/app.yaml": LEDGER.replace(
-        'code: store.set("k", v);',
-        'code: store.set("k", v * 1);',
-      ),
+      "tug/app.yaml": LEDGER.replace('code: store.set("k", v);', 'code: store.set("k", v * 1);'),
       "tests/app.test.ts": APP_TEST.replace(
         "expect(got).toEqual({ k: 3 });",
         "expect(got).toBeDefined();",
       ),
     });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     const g = { ...(JSON.parse(r.out) as Guard), ...outFile(root) };
     expect(g.changes.find((c) => c.id === "app/save#stores")?.change).toBe("regressed");
     const b = g.result.claims["app/save#stores"]?.result.joins[0]?.breaks.find(
@@ -268,10 +266,13 @@ describe("ct guard", () => {
     expect(r.code).toBe(1);
   });
 
-  test("only claims whose join or tests changed are proved again; the rest are carried", () => {
+  test("only claims whose seam or tests changed are proved again; the rest are carried", () => {
     const { root } = withBaseline();
     write(root, { "tests/app.test.ts": `${APP_TEST}\n// touched\n` });
-    const g = { ...(JSON.parse(ct(root, SEED, "guard", "--json").out) as Guard), ...outFile(root) };
+    const g = {
+      ...(JSON.parse(tug(root, SEED, "guard", "--json").out) as Guard),
+      ...outFile(root),
+    };
     expect(g.result.claims["app/greet#hi"]?.carried).toBe(true);
     expect(g.result.claims["app/save#stores"]?.carried).toBe(false);
     expect(g.ok).toBe(true);
@@ -288,7 +289,7 @@ describe("ct guard", () => {
         "const got: Record<string, number> = {};\n  const logged: number[] = [];",
       ),
     });
-    const r = ct(root, SEED, "guard", "--json");
+    const r = tug(root, SEED, "guard", "--json");
     const g = JSON.parse(r.out) as Guard;
     const logs = g.changes.find((c) => c.id === "app/save#logs");
     expect(logs?.from).toBe("survived");
@@ -299,40 +300,50 @@ describe("ct guard", () => {
   test("a claim gone without a reason in retired stops CI; with one, it does not", () => {
     const { root } = withBaseline();
     const without = LEDGER.replace(/ {2}greet#hi:\n(?: {4}.*\n|\s{6}.*\n)+/, "");
-    write(root, { "confidence/app.yaml": without });
-    const r = ct(root, SEED, "guard", "--json");
+    write(root, { "tug/app.yaml": without });
+    const r = tug(root, SEED, "guard", "--json");
     expect(r.code).toBe(1);
     const g = JSON.parse(r.out) as Guard;
     expect(g.changes.find((c) => c.id === "app/greet#hi")).toMatchObject({ change: "removed" });
     write(root, {
-      "confidence/app.yaml": `${without}retired:\n  greet#hi:\n    reason: 挨拶はやめた\n`,
+      "tug/app.yaml": `${without}retired:\n  greet#hi:\n    reason: Greeting was removed\n`,
     });
-    expect(ct(root, SEED, "guard").code).toBe(0);
+    expect(tug(root, SEED, "guard").code).toBe(0);
   });
 
   test("--base also finds claims gone since that commit", () => {
     const root = project(FILES, { commit: true });
     const base = git(root, "rev-parse", "HEAD").trim();
     write(root, {
-      "confidence/app.yaml": LEDGER.replace(/ {2}greet#hi:\n(?: {4}.*\n|\s{6}.*\n)+/, ""),
+      "tug/app.yaml": LEDGER.replace(/ {2}greet#hi:\n(?: {4}.*\n|\s{6}.*\n)+/, ""),
     });
-    const r = ct(root, SEED, "guard", "--base", base, "--baseline", ".ct/none.json");
+    const r = tug(root, SEED, "guard", "--base", base, "--baseline", ".tug/none.json");
     expect(r.code).toBe(1);
     expect(r.out).toContain("app/greet#hi");
     expect(r.out).toContain("retired");
   });
 
-  test("--comment writes the PR comment, with the hidden breaks that survived disclosed", () => {
+  test("--comment discloses surviving hidden breaks and saves them to .tug/disclosed.json for local prove replay", () => {
     const { root } = withBaseline();
-    const r = ct(root, SEED, "guard", "--comment", ".ct/comment.md", "--json");
+    const r = tug(root, SEED, "guard", "--comment", ".tug/comment.md", "--json");
     const g = JSON.parse(r.out) as Guard;
-    expect(existsSync(join(root, ".ct/comment.md"))).toBe(true);
-    const md = readFileSync(join(root, ".ct/comment.md"), "utf8");
-    expect(md).toContain("確信の変化");
-    // No test looks at what is logged, so log(v)'s hidden breaks survive.
+    expect(existsSync(join(root, ".tug/comment.md"))).toBe(true);
+    const md = readFileSync(join(root, ".tug/comment.md"), "utf8");
+    expect(md).toContain("tugtest");
     const logs = g.disclosed.find((d) => d.claim === "app/save#logs");
     expect(logs).toBeDefined();
-    expect(md).toContain("隠した壊し方で生き残ったもの（開示）");
-    expect(md).toContain(`${logs?.doing ?? "?"}も落ちない`);
+    expect(md).toContain("Disclosed holdout breaks that survived");
+    expect(md).toContain(`${logs?.doing ?? "?"} passes`);
+
+    // Disclosed breaks are persisted so `tug prove` replays them locally
+    expect(existsSync(join(root, ".tug/disclosed.json"))).toBe(true);
+    const replay = tug(root, {}, "prove", "app/save#logs", "--json");
+    const parsed = JSON.parse(replay.out) as {
+      claims: { joins: { breaks: { from: string; outcome: string }[] }[] }[];
+    };
+    const disclosedBreaks = parsed.claims[0]?.joins[0]?.breaks.filter(
+      (b) => b.from === "disclosed",
+    );
+    expect(disclosedBreaks?.length).toBeGreaterThan(0);
   });
 });

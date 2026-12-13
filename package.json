@@ -1,17 +1,18 @@
 {
-  "name": "confidence-tree-ts",
-  "version": "0.0.0",
+  "name": "tugtest",
+  "version": "0.1.0",
   "private": true,
-  "description": "Break how a TypeScript project's parts are put together, find where no test notices, and keep a confidence once it is won.",
+  "description": "Verify that your tests actually notice when the seams between parts break — across processes, browsers, and AI edits.",
   "license": "MIT",
   "author": "Hajime Nakagawa (https://github.com/hajimism)",
   "type": "module",
   "bin": {
-    "ct": "src/cli.ts"
+    "tug": "src/cli.ts",
+    "tugtest": "src/cli.ts"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hajimism/confidence-tree-ts.git"
+    "url": "git+https://github.com/hajimism/tugtest.git"
   },
   "engines": {
     "bun": ">=1.4.0"

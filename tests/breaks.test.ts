@@ -1,21 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { applyEdit, generateBreaks, ledgerBreak, validity } from "../src/breaks.ts";
+import {
+  applyEdit,
+  generateBreaks,
+  generateOrderBreaks,
+  ledgerBreak,
+  validity,
+} from "../src/breaks.ts";
 import { findSymbol, locateCode, parseSource } from "../src/symbols.ts";
 
-function region(text: string, symbol: string, code: string) {
-  const s = findSymbol(parseSource("src/x.ts", text), symbol);
+function region(text: string, symbol: string, code: string, file = "src/x.ts") {
+  const s = findSymbol(parseSource(file, text), symbol);
   if (!s.ok) throw new Error(s.reason);
   const loc = locateCode(text, s.symbol, code);
   if (!loc.ok) throw new Error(loc.reason);
   return loc;
 }
 
-/** Every generated break of `code`, as the code it leaves in place of the join's code. */
-function broken(text: string, symbol: string, code: string) {
-  const loc = region(text, symbol, code);
-  return generateBreaks("src/x.ts", text, loc).map((b) => {
+/** Every generated break of `code`, as the code it leaves in place of the seam's code. */
+function broken(
+  text: string,
+  symbol: string,
+  code: string,
+  opts?: { excludeArid?: boolean },
+  file = "src/x.ts",
+) {
+  const loc = region(text, symbol, code, file);
+  return generateBreaks(file, text, loc, opts).map((b) => {
     const out = applyEdit(text, b.edit);
-    return { kind: b.kind, code: out.slice(loc.start, out.length - (text.length - loc.end)) };
+    return {
+      kind: b.kind,
+      code: out.slice(loc.start, out.length - (text.length - loc.end)),
+    };
   });
 }
 
@@ -28,6 +43,45 @@ describe("generateBreaks", () => {
   test("an awaited call made for its effect is deleted", () => {
     const text = "async function f(live, e) {\n  await live(e);\n}\n";
     expect(broken(text, "f", "await live(e);")).toEqual([{ kind: "delete-call", code: "" }]);
+  });
+
+  test("a value-returning call assigned to a variable is bypassed (dataflow seam)", () => {
+    const text =
+      'import { normalize } from "./norm.ts";\nfunction f(raw: string) {\n  const clean = normalize(raw);\n  return clean;\n}\n';
+    expect(broken(text, "f", "const clean = normalize(raw);")).toEqual([
+      { kind: "replace-call", code: "const clean = raw;" },
+    ]);
+  });
+
+  test("an imported multi-arg value call is replaced with undefined and flagged as boundary", () => {
+    const text =
+      'import { build } from "./build.ts";\nfunction f(a: number, b: number) {\n  const res = build(a, b);\n  return res;\n}\n';
+    const loc = region(text, "f", "const res = build(a, b);");
+    const bs = generateBreaks("src/x.ts", text, loc);
+    expect(bs.map((b) => [b.kind, b.boundary])).toEqual([["replace-call", true]]);
+  });
+
+  test("a JSX attribute is deleted and flagged as boundary", () => {
+    const text = "export function View({ id }: { id: string }) {\n  return <Card id={id} />;\n}\n";
+    expect(broken(text, "View", "<Card id={id} />", undefined, "src/x.tsx")).toEqual([
+      { kind: "delete-jsx-prop", code: "<Card />" },
+    ]);
+  });
+
+  test("arid logging statements are excluded only when excludeArid is true", () => {
+    const text =
+      'function f(x: number) {\n  console.log("debug", x);\n  save(x);\n  new Worker("w.js");\n}\n';
+    const s = findSymbol(parseSource("src/x.ts", text), "f");
+    if (!s.ok) throw new Error(s.reason);
+    const filtered = generateBreaks("src/x.ts", text, s.symbol, { excludeArid: true });
+    expect(filtered.map((b) => text.slice(b.edit.start, b.edit.end))).toEqual([
+      "save(x);",
+      'new Worker("w.js");',
+    ]);
+    const unfiltered = generateBreaks("src/x.ts", text, s.symbol);
+    expect(unfiltered.map((b) => text.slice(b.edit.start, b.edit.end))).toContain(
+      'console.log("debug", x);',
+    );
   });
 
   test("a condition loses each term, and is made false and true", () => {
@@ -63,11 +117,6 @@ describe("generateBreaks", () => {
     ]);
   });
 
-  test("a declaration and a plain expression give no break", () => {
-    const text = "function f(u) {\n  const es = new EventSource(u);\n  return es;\n}\n";
-    expect(broken(text, "f", "const es = new EventSource(u);")).toEqual([]);
-  });
-
   test("code inside a template string is broken as the script the string holds", () => {
     const text = `export function script(): string {
   return \`(() => {
@@ -86,6 +135,21 @@ describe("generateBreaks", () => {
     expect(broken(text, "script", "    live(go);\n")).toEqual([
       { kind: "delete-call", code: "    \n" },
     ]);
+  });
+});
+
+describe("generateOrderBreaks", () => {
+  test("swaps adjacent declared calls in order", () => {
+    const text =
+      "export function onChange(f: string, v: string) {\n  setValue(f, v);\n  validateField(f);\n}\n";
+    const s = findSymbol(parseSource("src/x.ts", text), "onChange");
+    if (!s.ok) throw new Error(s.reason);
+    const bs = generateOrderBreaks("src/x.ts", text, s.symbol, ["setValue", "validateField"]);
+    expect(bs).toHaveLength(1);
+    const first = bs[0];
+    if (!first) throw new Error("expected one order break");
+    const swapped = applyEdit(text, first.edit);
+    expect(swapped).toContain("validateField(f);\n  setValue(f, v);");
   });
 });
 

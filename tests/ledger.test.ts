@@ -1,14 +1,65 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseLedger } from "../src/ledger.ts";
 
-const README = readFileSync(join(import.meta.dir, "../README.md"), "utf8");
-const SAMPLE = /```yaml\n(# confidence\/signup\.yaml\n[\s\S]*?)```/.exec(README)?.[1] ?? "";
+const SAMPLE = `# tug/signup.yaml
+area: signup
+
+claims:
+  validation#clear-on-fix:
+    text: Fixing a field clears its error
+    source: defect "#412"
+    seams:
+      - in: src/features/signup/useSignupForm.ts#onChange
+        code: validateField(field)
+    assumes: [rules#required, rules#format]
+    tests:
+      - src/features/signup/useSignupForm.test.ts > fixing email clears only the email error
+
+  validation#revalidate-on-change:
+    text: Changing an input revalidates that field
+    source: impl
+    seams:
+      - in: src/features/signup/useSignupForm.ts#onChange
+        order: [setValue, validateField]
+
+  api#returns-user:
+    kind: boundary
+    scope: e2e
+    text: Signup displays the returned user
+    source: type packages/contracts/signup.ts
+    seams:
+      - in: apps/web/src/features/signup/api.ts#signup
+        code: return parseUser(await res.json())
+      - in: apps/api/src/routes/signup.ts#post
+        code: return c.json(toUser(row))
+    fakes: [apps/web/test/fakes/signup-server.ts]
+    tests:
+      - apps/e2e/signup.spec.ts > displays user name after signup
+
+  api#fake-keeps-contract:
+    kind: contract
+    text: Fake server matches real server contract
+    source: type packages/contracts/signup.ts
+    contract: packages/contracts/signup.contract.ts
+    against:
+      - apps/api/src/routes/signup.ts
+      - apps/web/test/fakes/signup-server.ts
+
+  rules#required:
+    kind: unit
+    text: Empty required field is invalid
+    source: spec docs/signup.md#validation
+    tests: [src/features/signup/rules.test.ts]
+
+retired:
+  validation#validate-on-blur:
+    reason: Validation now runs on every input change
+    replaced-by: validation#revalidate-on-change
+`;
 
 describe("parseLedger", () => {
-  test("reads the README's sample ledger without a problem", () => {
-    const l = parseLedger(SAMPLE, "confidence/signup.yaml");
+  test("reads a full tug ledger without a problem", () => {
+    const l = parseLedger(SAMPLE, "tug/signup.yaml");
     expect(l.problems).toEqual([]);
     expect(l.claims.map((c) => c.id)).toEqual([
       "signup/validation#clear-on-fix",
@@ -20,25 +71,25 @@ describe("parseLedger", () => {
     expect(l.retired).toEqual([
       {
         id: "signup/validation#validate-on-blur",
-        ledger: "confidence/signup.yaml",
-        reason: "仕様変更で、検証は入力ごとに行うことになった",
+        ledger: "tug/signup.yaml",
+        reason: "Validation now runs on every input change",
         replacedBy: "signup/validation#revalidate-on-change",
       },
     ]);
   });
 
-  test("reads a claim's fields, with glue as the default kind", () => {
-    const l = parseLedger(SAMPLE, "confidence/signup.yaml");
-    const [fix, order, boundary, , unit] = l.claims;
+  test("reads a claim's fields, with glue as default kind and optional tests", () => {
+    const l = parseLedger(SAMPLE, "tug/signup.yaml");
+    const [fix, order, boundary, contract, unit] = l.claims;
     expect(fix).toMatchObject({
       kind: "glue",
-      text: "直したら、その欄のエラーを消す",
+      text: "Fixing a field clears its error",
       source: 'defect "#412"',
       assumes: ["signup/rules#required", "signup/rules#format"],
       tests: [
         {
           file: "src/features/signup/useSignupForm.test.ts",
-          name: "メールを直すと、メール欄のエラーだけが消える",
+          name: "fixing email clears only the email error",
         },
       ],
     });
@@ -53,17 +104,22 @@ describe("parseLedger", () => {
       },
     ]);
     expect(order?.joins[0]?.order).toEqual(["setValue", "validateField"]);
-    expect(order?.joins[0]?.code).toBeUndefined();
+    expect(order?.tests).toEqual([]);
     expect(boundary?.kind).toBe("boundary");
+    expect(boundary?.scope).toBe("e2e");
     expect(boundary?.fakes).toEqual(["apps/web/test/fakes/signup-server.ts"]);
+    expect(contract?.contract).toBe("packages/contracts/signup.contract.ts");
+    expect(contract?.against).toEqual([
+      "apps/api/src/routes/signup.ts",
+      "apps/web/test/fakes/signup-server.ts",
+    ]);
     expect(unit).toMatchObject({
       kind: "unit",
       tests: [{ file: "src/features/signup/rules.test.ts" }],
     });
-    expect(unit?.tests[0]?.name).toBeUndefined();
   });
 
-  test("reads a join's breaks and generate: false", () => {
+  test("reads a seam's breaks and generate: false (accepting legacy joins:)", () => {
     const l = parseLedger(
       `area: a
 claims:
@@ -89,7 +145,7 @@ claims:
   });
 
   test("a ledger that is not well formed is a problem, not a crash", () => {
-    const bad = (text: string) => parseLedger(text, "confidence/bad.yaml").problems;
+    const bad = (text: string) => parseLedger(text, "tug/bad.yaml").problems;
     expect(bad("claims: [")[0]).toMatchObject({ code: "E100", level: "error" });
     expect(bad("claims: {}\n")[0]).toMatchObject({
       code: "E100",
@@ -100,7 +156,7 @@ claims:
       claim: "a/nohash",
     });
     expect(
-      bad("area: a\nclaims:\n  n#c:\n    joins:\n      - in: src/x.ts\n        code: g()\n")[0],
+      bad("area: a\nclaims:\n  n#c:\n    seams:\n      - in: src/x.ts\n        code: g()\n")[0],
     ).toMatchObject({ code: "E100", message: expect.stringContaining("#") });
     expect(bad("area: a\nclaims:\n  n#c:\n    kind: part\n")[0]).toMatchObject({ code: "E100" });
   });

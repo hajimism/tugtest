@@ -6,7 +6,7 @@ import { placeProbes, probeExpression, readHits, startHttpSink } from "../src/pr
 import { scriptAt } from "../src/script.ts";
 import { syntaxError } from "../src/symbols.ts";
 
-const target = (file = "/tmp/ct-hits") => ({ file, url: "http://127.0.0.1:9/p" });
+const target = (file = "/tmp/tug-hits") => ({ file, url: "http://127.0.0.1:9/p" });
 
 function probed(text: string, codes: string[], file = "src/x.ts") {
   const probes = codes.map((code, i) => {
@@ -25,15 +25,24 @@ describe("probeExpression", () => {
     expect(syntaxError("p.js", `(${p});`)).toBeUndefined();
   });
 
-  test("writes its number to the file sink, once per process", () => {
-    const file = join(mkdtempSync(join(tmpdir(), "ct-probe-")), "hits");
+  test("writes its number to the file sink once per process and does not call fetch when file sink succeeds", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tug-probe-")), "hits");
     const p = probeExpression(7, { file, url: "http://127.0.0.1:9/p" });
-    new Function(`${p}; ${p};`)();
+    let fetchCalls = 0;
+    const sandbox = {
+      process: globalThis.process,
+      fetch: () => {
+        fetchCalls++;
+        return Promise.resolve();
+      },
+    };
+    new Function("globalThis", `${p}; ${p};`)(sandbox);
     expect(readFileSync(file, "utf8")).toBe("7 ");
     expect(readHits(file)).toEqual(new Set([7]));
+    expect(fetchCalls).toBe(0);
   });
 
-  test("where there is no process, as in a browser, it reaches the http sink", async () => {
+  test("where there is no process (browser), falls back to the http sink", async () => {
     const sink = startHttpSink();
     try {
       const p = probeExpression(9, { file: "/nonexistent/hits", url: sink.url });
@@ -46,13 +55,15 @@ describe("probeExpression", () => {
     }
   });
 
-  test("refuses a sink path it could not write without a backslash", () => {
-    expect(() => probeExpression(1, target("C:\\tmp\\hits"))).toThrow();
+  test("normalizes Windows backslashes so probe stays free of backslashes", () => {
+    const p = probeExpression(1, target("C:\\tmp\\hits"));
+    expect(p).not.toMatch(/[`\\]|\$\{/);
+    expect(p).toContain("C:/tmp/hits");
   });
 });
 
 describe("placeProbes", () => {
-  test("wraps the outermost expression of the join's code", () => {
+  test("wraps the outermost expression of the seam's code", () => {
     const text = "function f(rooms) {\n  rooms.reclamp();\n}\n";
     const out = probed(text, ["rooms.reclamp();"]);
     expect(out).toContain(`(${probeExpression(1, target())}, rooms.reclamp());`);
@@ -102,7 +113,7 @@ describe("placeProbes", () => {
     expect(out).toContain(`${probeExpression(1, target())};continue;`);
   });
 
-  test("nested joins wrap inside one another", () => {
+  test("nested seams wrap inside one another", () => {
     const text = "function f(a, b) {\n  return g(a, h(b));\n}\n";
     const out = probed(text, ["g(a, h(b))", "h(b)"]);
     expect(out).toContain(
@@ -119,6 +130,7 @@ describe("placeProbes", () => {
     const start = out.indexOf("if ((");
     const inner = scriptAt("src/x.ts", out, { start, end: start + 1 });
     expect(inner.template).toBeDefined();
+    expect(inner.text).toContain("__tug_probe_1");
   });
 
   test("code with nothing to put a probe on is an error", () => {

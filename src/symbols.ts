@@ -81,6 +81,22 @@ export function syntaxError(file: string, text: string): string | undefined {
   return e?.message;
 }
 
+/** Top-level local identifiers imported from other modules (used to prioritize module-boundary seams). */
+export function importedBindings(file: string, text: string): Set<string> {
+  const r = parseSync(file, text, { lang: loaderFor(file) });
+  const out = new Set<string>();
+  const body = (r.program as unknown as { body?: unknown[] }).body ?? [];
+  for (const stmt of body) {
+    if (!isNode(stmt) || stmt.type !== "ImportDeclaration") continue;
+    if (stmt.importKind === "type") continue;
+    for (const spec of (stmt.specifiers as unknown[]) ?? []) {
+      if (!isNode(spec) || spec.importKind === "type") continue;
+      if (isNode(spec.local) && typeof spec.local.name === "string") out.add(spec.local.name);
+    }
+  }
+  return out;
+}
+
 export function parseSource(file: string, text: string): Parsed {
   const r = parseSync(file, text, { lang: loaderFor(file) });
   const err = r.errors.find((x) => x.severity === "Error");

@@ -3,5 +3,6 @@ coverage/
 dist/
 *.log
 .DS_Store
-# What ct writes as it works: results, probes, and copies.
+# Local state written by tugtest: results, baselines, disclosed breaks.
+.tug/
 .ct/

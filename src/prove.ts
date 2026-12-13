@@ -1,23 +1,28 @@
-// ct prove: reach with probes only, then break with breaks only, then confirm each detection.
-//
-//   reach    probes in, the claim's tests run once
-//              they fail without probes too   -> undetermined, naming the tests
-//              the join is not reached         -> unreached
-//   break    one break in, no probe, the claim's tests run
-//              does not parse                  -> invalid (not counted)
-//              fails                           -> a detection, if confirmed
-//              passes                          -> survived
-//   confirm  the same break again: the same tests must fail for a reason that is not running out of
-//            time, and not much slower than with nothing broken; otherwise undetermined
+// tug prove: measure reach with probes only, then break seams in parallel with breaks only,
+// confirming every detection twice. Supports:
+//   - thin ledger claims with omitted `tests:` (auto-resolved from runtime reach map)
+//   - `code:` and `order:` seams
+//   - previously disclosed hidden breaks from `.tug/disclosed.json`
+//   - parallel worker pool (`jobs`)
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Break, type BreakKind, generateBreaks, ledgerBreak, validity } from "./breaks.ts";
-import { makeCopy } from "./copy.ts";
+import {
+  type Break,
+  type BreakKind,
+  generateBreaks,
+  generateOrderBreaks,
+  ledgerBreak,
+  locateOrder,
+  validity,
+} from "./breaks.ts";
+import { type Copy, makeCopy } from "./copy.ts";
+import { testFiles } from "./find.ts";
 import { type BreakOutcome, type Failure, failed, failuresOf, judge } from "./judge.ts";
-import type { Claim, Join } from "./ledger.ts";
+import { type Claim, parseTest, type Seam, type TestRef } from "./ledger.ts";
 import { clearHits, placeProbes, readHits, startHttpSink } from "./probe.ts";
-import { runTests } from "./run.ts";
+import { readDisclosed } from "./results.ts";
+import { type RunnerOption, runTests } from "./run.ts";
 import { applyEdit, type Span } from "./script.ts";
 import { findSymbol, locateCode, parseSource } from "./symbols.ts";
 
@@ -28,17 +33,13 @@ export type { BreakOutcome, Failure } from "./judge.ts";
 
 export type BreakResult = {
   kind: BreakKind;
-  from: "generated" | "ledger" | "hidden";
-  /** What the break does: 「…ても落ちない」 reads as doing + 「も落ちない」. */
+  from: "generated" | "ledger" | "hidden" | "disclosed";
   doing: string;
-  /** The code the break replaces, and what it puts there. */
   replaces: string;
   with: string;
   outcome: BreakOutcome;
   ms: number;
-  /** How many times the tests ran with this break. */
   runs: number;
-  /** The tests that failed, and why: what the detection rests on. */
   failures?: Failure[];
   note?: string;
 };
@@ -77,11 +78,15 @@ export type Proof = {
 
 export type ProveOptions = {
   timeoutMs: number;
+  jobs?: number;
+  runner?: RunnerOption;
   keep?: boolean;
   log?: (line: string) => void;
-  /** More breaks for a join, applied after the shown ones (ct guard's hidden breaks). */
-  extraBreaks?: (claim: Claim, join: Join, text: string, loc: Span) => Break[];
-  /** Whether a break that survived must survive a second run to count (ct guard's regressions). */
+  /** Include previously disclosed hidden breaks from `.tug/disclosed.json` (default true). */
+  includeDisclosed?: boolean;
+  /** More breaks for a seam, applied after the shown ones (tug guard's hidden breaks). */
+  extraBreaks?: (claim: Claim, seam: Seam, text: string, loc: Span, symbolLoc: Span) => Break[];
+  /** Whether a break that survived must survive a second run to count (tug guard's regressions). */
   recheck?: (claim: Claim, join: JoinResult, b: BreakResult) => boolean;
 };
 
@@ -90,49 +95,105 @@ const RANK: Record<JoinState, number> = { held: 0, undetermined: 1, survived: 2,
 export const sha256 = (text: string) =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
 
-type Resolved = { join: Join; code: string; loc: Span; symbolText: string; probe: number };
+type Resolved = {
+  seam: Seam;
+  code: string;
+  loc: Span;
+  symbolLoc: Span;
+  symbolText: string;
+  probe: number;
+};
 
-function resolve(root: string, j: Join): Omit<Resolved, "probe"> | string {
-  if (j.code === undefined) return `${j.in}: order は、まだ判定できない`;
+function resolve(root: string, j: Seam): Omit<Resolved, "probe"> | string {
   let text: string;
   try {
     text = readFileSync(join(root, j.file), "utf8");
   } catch {
-    return `${j.in}: ファイルがない（ct check を見る）`;
+    return `${j.in}: file not found (run \`tug check\`)`;
   }
   const s = findSymbol(parseSource(j.file, text), j.symbol);
-  if (!s.ok) return `${j.in}: シンボルが見つからないか一意でない（ct check を見る）`;
-  const loc = locateCode(text, s.symbol, j.code);
-  if (!loc.ok) return `${j.in}: 組み立て点が見つからないか一意でない（ct check を見る）`;
-  return { join: j, code: j.code, loc, symbolText: text.slice(s.symbol.start, s.symbol.end) };
+  if (!s.ok) return `${j.in}: symbol missing or ambiguous (run \`tug check\`)`;
+  const symbolLoc: Span = { start: s.symbol.start, end: s.symbol.end };
+  const symbolText = text.slice(s.symbol.start, s.symbol.end);
+
+  if (j.code !== undefined) {
+    const loc = locateCode(text, s.symbol, j.code);
+    if (!loc.ok) return `${j.in}: seam code missing or not unique (run \`tug check\`)`;
+    return { seam: j, code: j.code, loc, symbolLoc, symbolText };
+  }
+  if (j.order !== undefined) {
+    const ord = locateOrder(j.file, text, symbolLoc, j.order);
+    if (!ord.ok) return `${j.in}: call "${ord.missing}" not found in declared order`;
+    const first = ord.spans[0] as Span;
+    return { seam: j, code: `order:${j.order.join("->")}`, loc: first, symbolLoc, symbolText };
+  }
+  return `${j.in}: seam needs code or order`;
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Runs async tasks with bounded worker concurrency, each task receiving an exclusive Copy. */
+async function runWithCopies<T>(
+  root: string,
+  primary: Copy,
+  maxWorkers: number,
+  tasks: T[],
+  fn: (task: T, copyRoot: string) => Promise<void>,
+): Promise<void> {
+  if (tasks.length === 0) return;
+  const workerCount = Math.max(1, Math.min(maxWorkers, tasks.length));
+  const extras: Copy[] = [];
+  const roots = [primary.root];
+  for (let i = 1; i < workerCount; i++) {
+    const c = makeCopy(root);
+    extras.push(c);
+    roots.push(c.root);
+  }
+  let next = 0;
+  try {
+    await Promise.all(
+      roots.map(async (copyRoot) => {
+        while (next < tasks.length) {
+          const idx = next++;
+          const task = tasks[idx];
+          if (task !== undefined) await fn(task, copyRoot);
+        }
+      }),
+    );
+  } finally {
+    for (const c of extras) c.remove();
+  }
+}
 
 export async function prove(root: string, claims: Claim[], opts: ProveOptions): Promise<Proof> {
   const log = opts.log ?? (() => {});
   const t0 = performance.now();
   const startedAt = new Date().toISOString();
+  const jobs = Math.max(1, opts.jobs ?? 1);
   const copy = makeCopy(root, opts.keep ? { keep: true } : {});
-  if (opts.keep) log(`複製: ${copy.root}`);
-  const scratch = mkdtempSync(join(tmpdir(), "ct-run-"));
+  if (opts.keep) log(`copy: ${copy.root}`);
+  const scratch = mkdtempSync(join(tmpdir(), "tug-run-"));
   const hitsFile = join(scratch, "hits");
   const http = startHttpSink();
   const target = { file: hitsFile, url: http.url };
+  const disclosedAll = opts.includeDisclosed === false ? [] : readDisclosed(root);
   let testRuns = 0;
-  const run = (c: Claim) => {
+  const runOn = (copyRoot: string, tests: TestRef[]) => {
     testRuns++;
-    return runTests(copy.root, c.tests, {
+    return runTests(copyRoot, tests, {
       timeoutMs: opts.timeoutMs,
-      env: { CT_PROBE: hitsFile },
+      env: { TUG_PROBE: hitsFile, CT_PROBE: hitsFile },
       scratch,
+      runner: opts.runner ?? "auto",
     });
   };
 
   try {
     const results = new Map<string, ClaimResult>();
     const resolved = new Map<string, Resolved[]>();
+    const effectiveTests = new Map<string, TestRef[]>();
     let probeId = 0;
+
     for (const c of claims) {
       const base: ClaimResult = {
         id: c.id,
@@ -141,16 +202,12 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
         joins: [],
       };
       results.set(c.id, base);
-      if (c.tests.length === 0) {
-        base.state = "untested";
-        continue;
-      }
-      if (c.joins.length === 0) {
-        base.reason = "組み立て点がない";
+      if (c.seams.length === 0) {
+        base.reason = "no seams declared";
         continue;
       }
       const rs: Resolved[] = [];
-      for (const j of c.joins) {
+      for (const j of c.seams) {
         const r = resolve(copy.root, j);
         if (typeof r === "string") {
           base.reason = r;
@@ -161,22 +218,23 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
       if (base.reason === undefined) resolved.set(c.id, rs);
     }
 
-    // The files as they are, and with every remaining claim's probes in them.
     const original = new Map<string, string>();
     for (const rs of resolved.values())
       for (const r of rs)
-        if (!original.has(r.join.file))
-          original.set(r.join.file, readFileSync(join(copy.root, r.join.file), "utf8"));
-    const write = (file: string, text: string) => writeFileSync(join(copy.root, file), text);
-    const restore = () => {
-      for (const [f, t] of original) write(f, t);
+        if (!original.has(r.seam.file))
+          original.set(r.seam.file, readFileSync(join(copy.root, r.seam.file), "utf8"));
+    const writeOn = (copyRoot: string, file: string, text: string) =>
+      writeFileSync(join(copyRoot, file), text);
+    const restoreOn = (copyRoot: string) => {
+      for (const [f, t] of original) writeOn(copyRoot, f, t);
     };
+
     const probed = new Map<string, string>();
     for (;;) {
       probed.clear();
       let retry = false;
       for (const [file, text] of original) {
-        const here = [...resolved.values()].flat().filter((r) => r.join.file === file);
+        const here = [...resolved.values()].flat().filter((r) => r.seam.file === file);
         const p = placeProbes(
           file,
           text,
@@ -189,7 +247,7 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
         }
         const [id] = [...resolved].find(([, rs]) => rs.some((r) => r.probe === p.id)) ?? [];
         if (id === undefined) throw new Error(p.error);
-        (results.get(id) as ClaimResult).reason = `プローブを置けない: ${p.error}`;
+        (results.get(id) as ClaimResult).reason = `cannot place probe: ${p.error}`;
         resolved.delete(id);
         retry = true;
         break;
@@ -200,31 +258,87 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
     // 1. Reach.
     const baseline = new Map<string, number>();
     const reached = new Map<number, Set<"file" | "http">>();
+
+    // Auto-discover reach map once if any resolved claim omitted explicit `tests:`.
+    const autoClaims = claims.filter((c) => resolved.has(c.id) && c.tests.length === 0);
+    if (autoClaims.length > 0) {
+      const discoveredFiles = testFiles(copy.root);
+      if (discoveredFiles.length === 0) {
+        for (const c of autoClaims) {
+          (results.get(c.id) as ClaimResult).state = "untested";
+          resolved.delete(c.id);
+        }
+      } else {
+        const fileBaseline = new Map<string, number>();
+        const probeFiles = new Map<number, string[]>();
+        for (const tf of discoveredFiles) {
+          for (const [f, t] of probed) writeOn(copy.root, f, t);
+          clearHits(hitsFile);
+          http.hits.clear();
+          const r = await runOn(copy.root, [parseTest(tf)]);
+          await Bun.sleep(50);
+          restoreOn(copy.root);
+          if (failed(r)) continue;
+          fileBaseline.set(tf, r.ms);
+          const fileHits = readHits(hitsFile);
+          for (const c of autoClaims) {
+            for (const x of resolved.get(c.id) ?? []) {
+              const hitFile = fileHits.has(x.probe);
+              const hitHttp = http.hits.has(x.probe);
+              if (hitFile || hitHttp) {
+                const via = reached.get(x.probe) ?? new Set();
+                if (hitFile) via.add("file");
+                if (hitHttp) via.add("http");
+                reached.set(x.probe, via);
+                const prev = probeFiles.get(x.probe) ?? [];
+                if (!prev.includes(tf)) prev.push(tf);
+                probeFiles.set(x.probe, prev);
+              }
+            }
+          }
+        }
+        for (const c of autoClaims) {
+          const rs = resolved.get(c.id) ?? [];
+          const files = [...new Set(rs.flatMap((x) => probeFiles.get(x.probe) ?? []))];
+          effectiveTests.set(c.id, files.map(parseTest));
+          (results.get(c.id) as ClaimResult).tests = files;
+          baseline.set(
+            c.id,
+            files.reduce((sum, f) => sum + (fileBaseline.get(f) ?? 0), 0),
+          );
+          log(
+            `reach  ${c.id}  (auto: ${files.length} file(s))  ${rs.map((x) => (reached.get(x.probe)?.size ? "reached" : "unreached")).join(" ")}`,
+          );
+        }
+      }
+    }
+
+    // Explicit `tests:` claims.
     for (const c of claims) {
       const rs = resolved.get(c.id);
-      if (rs === undefined) continue;
+      if (rs === undefined || c.tests.length === 0) continue;
+      effectiveTests.set(c.id, c.tests);
       const res = results.get(c.id) as ClaimResult;
-      for (const [f, t] of probed) write(f, t);
+      for (const [f, t] of probed) writeOn(copy.root, f, t);
       clearHits(hitsFile);
       http.hits.clear();
-      const r = await run(c);
-      // A fetch from a page may land a moment after the test ends.
-      await Bun.sleep(150);
-      restore();
+      const r = await runOn(copy.root, c.tests);
+      await Bun.sleep(100);
+      restoreOn(copy.root);
       if (r.cases.length === 0 && r.unloaded.length === 0 && !r.killed) {
-        res.reason = `名前に合うテストが 1 つも動かなかった: ${res.tests.join("、")}`;
+        res.reason = `no matching test ran: ${res.tests.join(", ")}`;
         resolved.delete(c.id);
-        log(`到達  ${c.id}  判定不能`);
+        log(`reach  ${c.id}  undetermined`);
         continue;
       }
       if (failed(r)) {
-        const clean = await run(c);
+        const clean = await runOn(copy.root, c.tests);
         if (failed(clean)) {
-          res.reason = "変更前のコードでもテストが落ちる";
+          res.reason = "tests fail even without any break";
           res.failing = failuresOf(clean);
-        } else res.reason = "プローブを入れるとテストが落ちる（ct の誤り）";
+        } else res.reason = "tests fail with probe inserted (tug bug)";
         resolved.delete(c.id);
-        log(`到達  ${c.id}  判定不能`);
+        log(`reach  ${c.id}  undetermined`);
         continue;
       }
       baseline.set(c.id, r.ms);
@@ -236,21 +350,34 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
         reached.set(x.probe, via);
       }
       log(
-        `到達  ${c.id}  ${rs.map((x) => (reached.get(x.probe)?.size ? "到達" : "未到達")).join(" ")}`,
+        `reach  ${c.id}  ${rs.map((x) => (reached.get(x.probe)?.size ? "reached" : "unreached")).join(" ")}`,
       );
     }
 
-    // 2. Break, and 3. confirm.
+    // 2. Plan breaks for every reached seam.
+    type BreakJob = {
+      claim: Claim;
+      tests: TestRef[];
+      baseMs: number;
+      resolved: Resolved;
+      jr: JoinResult;
+      br: BreakResult;
+      outText: string;
+      origText: string;
+    };
+    const jobsToRun: BreakJob[] = [];
+
     for (const c of claims) {
       const rs = resolved.get(c.id);
       if (rs === undefined) continue;
       const res = results.get(c.id) as ClaimResult;
       const base = baseline.get(c.id) ?? 0;
+      const claimTests = effectiveTests.get(c.id) ?? c.tests;
       for (const x of rs) {
-        const text = original.get(x.join.file) as string;
+        const text = original.get(x.seam.file) as string;
         const via = reached.get(x.probe) ?? new Set();
         const jr: JoinResult = {
-          in: x.join.in,
+          in: x.seam.in,
           code: x.code,
           symbolHash: sha256(x.symbolText),
           reached: via.size > 0,
@@ -260,17 +387,40 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
         };
         res.joins.push(jr);
         if (!jr.reached) continue;
+
+        const generated: Break[] = [];
+        if (x.seam.generate) {
+          if (x.seam.code !== undefined)
+            generated.push(...generateBreaks(x.seam.file, text, x.loc, { excludeArid: false }));
+          if (x.seam.order !== undefined)
+            generated.push(...generateOrderBreaks(x.seam.file, text, x.symbolLoc, x.seam.order));
+        }
+
+        // Re-apply previously disclosed hidden breaks for local reproduction.
+        const disclosedHere: Break[] = [];
+        for (const d of disclosedAll) {
+          if (d.claim !== c.id || d.in !== x.seam.in || d.code !== x.code) continue;
+          const idx = text.indexOf(d.replaces, x.loc.start);
+          if (idx >= x.loc.start && idx + d.replaces.length <= x.loc.end) {
+            disclosedHere.push({
+              kind: d.kind as BreakKind,
+              edit: { start: idx, end: idx + d.replaces.length, text: d.with },
+              site: x.loc,
+              doing: d.doing,
+            });
+          }
+        }
+
         const all: (Break & { from: BreakResult["from"] })[] = [
-          ...(x.join.generate ? generateBreaks(x.join.file, text, x.loc) : []).map((b) => ({
-            ...b,
-            from: "generated" as const,
-          })),
-          ...x.join.breaks.map((b) => ({ ...ledgerBreak(x.loc, b), from: "ledger" as const })),
-          ...(opts.extraBreaks?.(c, x.join, text, x.loc) ?? []).map((b) => ({
+          ...generated.map((b) => ({ ...b, from: "generated" as const })),
+          ...x.seam.breaks.map((b) => ({ ...ledgerBreak(x.loc, b), from: "ledger" as const })),
+          ...disclosedHere.map((b) => ({ ...b, from: "disclosed" as const })),
+          ...(opts.extraBreaks?.(c, x.seam, text, x.loc, x.symbolLoc) ?? []).map((b) => ({
             ...b,
             from: "hidden" as const,
           })),
         ];
+
         const seen = new Set<string>();
         for (const b of all) {
           const out = applyEdit(text, b.edit);
@@ -287,35 +437,61 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
             runs: 0,
           };
           jr.breaks.push(br);
-          const bad = validity(x.join.file, text, b.edit);
+          const bad = validity(x.seam.file, text, b.edit);
           if (bad !== undefined) {
             br.note = bad;
             continue;
           }
-          write(x.join.file, out);
-          const j = await judge(() => run(c), base);
-          br.outcome = j.outcome;
-          br.ms = j.ms;
-          br.runs = j.runs;
-          if (j.note !== undefined) br.note = j.note;
-          if (j.failures.length) br.failures = j.failures;
-          if (br.outcome === "survived" && opts.recheck?.(c, jr, br)) {
-            const again = await judge(() => run(c), base);
-            br.runs += again.runs;
-            if (again.outcome === "survived") br.note = "2 回続けて生き残った";
-            else {
-              br.outcome = "unstable";
-              br.note = `1 回目は生き残り、2 回目は ${again.outcome}`;
-              if (again.failures.length) br.failures = again.failures;
-            }
-          }
-          write(x.join.file, text);
-          log(
-            // A hidden break is not printed: guard's log is read in CI, where agents can see it.
-            br.from === "hidden"
-              ? `破壊  ${c.id}  （隠した壊し方）  ${br.outcome}`
-              : `破壊  ${c.id}  ${oneLine(br.replaces).slice(0, 40)} → ${oneLine(br.with).slice(0, 30) || "（消す）"}  ${br.outcome}`,
-          );
+          jobsToRun.push({
+            claim: c,
+            tests: claimTests,
+            baseMs: base,
+            resolved: x,
+            jr,
+            br,
+            outText: out,
+            origText: text,
+          });
+        }
+      }
+    }
+
+    // 3. Execute breaks (parallel across isolated copies when `jobs > 1`).
+    await runWithCopies(root, copy, jobs, jobsToRun, async (job, copyRoot) => {
+      writeOn(copyRoot, job.resolved.seam.file, job.outText);
+      const j = await judge(() => runOn(copyRoot, job.tests), job.baseMs);
+      job.br.outcome = j.outcome;
+      job.br.ms = j.ms;
+      job.br.runs = j.runs;
+      if (j.note !== undefined) job.br.note = j.note;
+      if (j.failures.length) job.br.failures = j.failures;
+      if (job.br.outcome === "survived" && opts.recheck?.(job.claim, job.jr, job.br)) {
+        const again = await judge(() => runOn(copyRoot, job.tests), job.baseMs);
+        job.br.runs += again.runs;
+        if (again.outcome === "survived") job.br.note = "survived twice in a row";
+        else {
+          job.br.outcome = "unstable";
+          job.br.note = `first run survived, second run ${again.outcome}`;
+          if (again.failures.length) job.br.failures = again.failures;
+        }
+      }
+      writeOn(copyRoot, job.resolved.seam.file, job.origText);
+      log(
+        job.br.from === "hidden"
+          ? `break  ${job.claim.id}  (hidden break)  ${job.br.outcome}`
+          : `break  ${job.claim.id}  ${oneLine(job.br.replaces).slice(0, 40)} -> ${oneLine(job.br.with).slice(0, 30) || "(deleted)"}  ${job.br.outcome}`,
+      );
+    });
+
+    // 4. Finalize seam and claim states.
+    for (const c of claims) {
+      const rs = resolved.get(c.id);
+      if (rs === undefined) continue;
+      const res = results.get(c.id) as ClaimResult;
+      for (const jr of res.joins) {
+        if (!jr.reached) {
+          jr.state = "unreached";
+          continue;
         }
         const valid = jr.breaks.filter((b) => b.outcome !== "invalid");
         if (valid.some((b) => b.outcome === "survived")) jr.state = "survived";
@@ -330,11 +506,11 @@ export async function prove(root: string, claims: Claim[], opts: ProveOptions): 
       if (res.state === "undetermined" && res.reason === undefined) {
         const j = res.joins.find((x) => x.state === "undetermined");
         res.reason = j?.breaks.some((b) => b.outcome !== "invalid")
-          ? "確かめられなかった壊し方がある"
-          : "有効な壊し方がない";
+          ? "some breaks could not be confirmed"
+          : "no valid breaks generated";
       }
     }
-    restore();
+    restoreOn(copy.root);
 
     return {
       version: 1,

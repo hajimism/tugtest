@@ -1,16 +1,18 @@
-// ct check: whether the ledger is sound. Each problem comes with how to fix it.
+// tug check: validates the thin ledger (rules 1-4, 6, and 7). Each problem includes a concrete fix.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { locateOrder } from "./breaks.ts";
 import {
+  activeLedgerDir,
   type Claim,
-  type Join,
-  LEDGER_DIR,
+  LEDGER_DIRS,
   type Ledger,
   ledgerFiles,
   loadLedger,
   mergeLedgers,
   type Problem,
   parseLedger,
+  type Seam,
   SOURCE_KINDS,
 } from "./ledger.ts";
 import { findSymbol, locateCode, parseSource } from "./symbols.ts";
@@ -29,8 +31,8 @@ function sources(c: Claim): Problem[] {
     return [
       {
         ...base,
-        message: "出どころがない",
-        fix: `source に根拠を書く（${SOURCE_KINDS.join("、")} のどれかで始める）。仕様の根拠が見つからないなら impl と書く`,
+        message: "missing source",
+        fix: `Add \`source:\` starting with one of: ${SOURCE_KINDS.join(", ")}. Use \`impl\` if inferred from code.`,
       },
     ];
   const kind = c.source.split(/\s+/)[0] as string;
@@ -38,33 +40,34 @@ function sources(c: Claim): Problem[] {
     return [
       {
         ...base,
-        message: `出どころの種類 ${kind} は使えない`,
+        message: `unsupported source kind "${kind}"`,
         fields: { source: c.source },
-        fix: `source は ${SOURCE_KINDS.join("、")} のどれかで始める`,
+        fix: `Start \`source:\` with one of: ${SOURCE_KINDS.join(", ")}.`,
       },
     ];
   return [];
 }
 
-/** Rule 2: glue and boundary claims name their joins. */
-function joinsNamed(c: Claim): Problem[] {
-  if ((c.kind !== "glue" && c.kind !== "boundary") || c.joins.length > 0) return [];
+/** Rule 2: glue and boundary claims name their seams. */
+function seamsNamed(c: Claim): Problem[] {
+  if ((c.kind !== "glue" && c.kind !== "boundary") || c.seams.length > 0) return [];
   return [
     {
       code: "E102",
       level: "error",
       ledger: c.ledger,
       claim: c.id,
-      message: "組み立て点がない",
-      fix: "joins に組み立て点を書く（in: <ファイル>#<シンボル>、code: そのシンボルの中で一意なコード片）。組み立て点のない振る舞いなら kind: unit にする",
+      message: "missing seams",
+      fix: "Add `seams:` with `in: <file>#<symbol>` and `code:` (or `order:`), or use `kind: unit`.",
     },
   ];
 }
 
-/** Rule 3: every join's code is in its symbol, once. */
-function joinFound(root: string, c: Claim, j: Join, texts: Map<string, string | null>): Problem[] {
+/** Rule 3: every seam resolves uniquely in its symbol (`code` or `order`). */
+function seamFound(root: string, c: Claim, j: Seam, texts: Map<string, string | null>): Problem[] {
   const fields: Record<string, string> = { in: j.in };
   if (j.code !== undefined) fields.code = shown(j.code);
+  if (j.order !== undefined) fields.order = j.order.join(" -> ");
   const p = (message: string, fix: string, code = "E103", level: Problem["level"] = "error") => [
     { code, level, ledger: c.ledger, claim: c.id, message, fields, fix },
   ];
@@ -75,60 +78,67 @@ function joinFound(root: string, c: Claim, j: Join, texts: Map<string, string | 
   const text = texts.get(j.file);
   if (text == null)
     return p(
-      "ファイルがない",
-      "ファイルが移ったなら in を直す。組み立て点ごと消えたなら、主張を retired に移す",
+      "file not found",
+      "Update `in:` if the file moved, or move the claim to `retired:` if the seam was removed.",
     );
   const parsed = parseSource(j.file, text);
   const found = findSymbol(parsed, j.symbol);
   if (!found.ok) {
     if (found.reason === "unparsable")
-      return p("ファイルの構文が通らない", `${j.file} を直す（${parsed.error}）`);
+      return p("file does not parse", `Fix the syntax error in ${j.file} (${parsed.error}).`);
     if (found.reason === "ambiguous")
-      return p(
-        "シンボルが一意でない",
-        `次のどれかの名前で in を書く: ${found.candidates.join("、")}`,
-      );
-    const near = found.candidates.slice(0, 12).join("、");
+      return p("ambiguous symbol", `Qualify \`in:\` with one of: ${found.candidates.join(", ")}.`);
+    const near = found.candidates.slice(0, 12).join(", ");
     return p(
-      "シンボルがない",
-      `改名されたなら in を直す。${j.file} にあるシンボル: ${near}${found.candidates.length > 12 ? "、…" : ""}`,
+      "symbol not found",
+      `Update \`in:\` if renamed. Symbols in ${j.file}: ${near}${found.candidates.length > 12 ? ", ..." : ""}.`,
     );
   }
-  if (j.code === undefined)
-    return p(
-      "order は、まだ確かめられない",
-      "組み立て点を確かめるには、code: <シンボルの中で一意なコード片> を書く",
-      "W202",
-      "warning",
-    );
+  if (j.order !== undefined) {
+    const ord = locateOrder(j.file, text, found.symbol, j.order);
+    if (!ord.ok) {
+      return p(
+        `call "${ord.missing}" not found in declared order`,
+        `Verify the call sequence inside ${j.symbol} and update \`order:\`.`,
+      );
+    }
+    if (j.code === undefined) return [];
+  }
+  if (j.code === undefined) return [];
   const loc = locateCode(text, found.symbol, j.code);
   if (loc.ok) return [];
   const name = j.symbol.split(".").pop();
   if (loc.reason === "repeated")
     return p(
-      "組み立て点が一意でない",
-      `${name} の中に ${loc.count} か所ある。code を前後に伸ばして、1 か所に絞る`,
+      `seam code is not unique (${loc.count} matches)`,
+      `Expand \`code:\` inside ${name} until it matches once.`,
     );
   return p(
-    "組み立て点が見つからない",
-    `${name} の中の該当箇所を探して code を直す。組み立て方が変わったなら、主張の文も見直す`,
+    "seam code not found",
+    `Update \`code:\` to match the seam inside ${name}, or revise the claim if behavior changed.`,
   );
 }
 
-/** Not a rule but the README's warning: outside unit claims, a test names the test, not the file. */
-function wholeFileTests(c: Claim): Problem[] {
-  if (c.kind === "unit") return [];
-  return c.tests
-    .filter((t) => t.name === undefined)
-    .map((t) => ({
-      code: "W201",
-      level: "warning" as const,
+/** Rule 4: claims listing `fakes` must bind them with a `contract` field or a `kind: contract` claim. */
+function fakesBound(c: Claim, all: Claim[]): Problem[] {
+  if (c.fakes.length === 0) return [];
+  if (c.contract !== undefined) return [];
+  const contractTargets = new Set(
+    all.filter((x) => x.kind === "contract").flatMap((x) => x.against),
+  );
+  const unbound = c.fakes.filter((f) => !contractTargets.has(f));
+  if (unbound.length === 0) return [];
+  return [
+    {
+      code: "E104",
+      level: "error",
       ledger: c.ledger,
       claim: c.id,
-      message: "テストがファイル全体の指定",
-      fields: { test: t.raw },
-      fix: "<ファイル> > <テスト名> の形で、組み立て点を確かめるテストだけを書く。ファイルのほかのテストの到達まで数えてしまう",
-    }));
+      message: `fake(s) not bound by a contract: ${unbound.join(", ")}`,
+      fields: { fakes: unbound.join(", ") },
+      fix: "Add `contract: <path>` on this claim or a `kind: contract` claim listing the fake under `against:`.",
+    },
+  ];
 }
 
 function git(root: string, args: string[]): { ok: boolean; out: string } {
@@ -139,10 +149,14 @@ function git(root: string, args: string[]): { ok: boolean; out: string } {
 /** The ledger as it was at `ref`, or undefined if there is no such commit. */
 export function ledgerAt(root: string, ref: string): Ledger | undefined {
   if (!git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).ok) return undefined;
-  const files = git(root, ["ls-tree", "--name-only", ref, `${LEDGER_DIR}/`])
-    .out.split("\n")
-    .filter((f) => f.endsWith(".yaml"));
-  return mergeLedgers(files.map((f) => parseLedger(git(root, ["show", `${ref}:./${f}`]).out, f)));
+  const parts: Ledger[] = [];
+  for (const dir of LEDGER_DIRS) {
+    const files = git(root, ["ls-tree", "--name-only", ref, `${dir}/`])
+      .out.split("\n")
+      .filter((f) => f.endsWith(".yaml"));
+    for (const f of files) parts.push(parseLedger(git(root, ["show", `${ref}:./${f}`]).out, f));
+  }
+  return mergeLedgers(parts);
 }
 
 /** Rule 6: a claim that is gone has a reason in retired. */
@@ -154,32 +168,32 @@ function retirements(root: string, now: Ledger, base: string | undefined): Probl
     if (r.reason === undefined)
       out.push({
         ...p,
-        message: "retired に理由がない",
-        fix: "reason: に、主張をやめた理由を 1 文で書く",
+        message: "retired entry is missing a reason",
+        fix: "Add `reason:` explaining why the claim was retired.",
       });
     if (r.replacedBy !== undefined && !live.has(r.replacedBy))
       out.push({
         ...p,
-        message: `replaced-by の ${r.replacedBy} がない`,
-        fix: "replaced-by には、いまの台帳にある主張の ID を書く",
+        message: `replaced-by target "${r.replacedBy}" does not exist`,
+        fix: "Point `replaced-by:` at an existing claim ID in the ledger.",
       });
     if (live.has(r.id))
       out.push({
         ...p,
-        message: "retired にあるのに、まだ claims にもある",
-        fix: "claims と retired のどちらかから消す",
+        message: "claim appears in both `claims` and `retired`",
+        fix: "Remove the claim from either `claims` or `retired`.",
       });
   }
   const ref = base ?? "HEAD";
   const then = ledgerAt(root, ref);
   if (then === undefined) {
-    if (base !== undefined) throw new UsageError(`--base ${base} というコミットがない`);
+    if (base !== undefined) throw new UsageError(`--base ${base}: commit not found`);
     out.push({
       code: "W206",
       level: "warning",
-      ledger: LEDGER_DIR,
-      message: "git のコミットがないので、消えた主張は確かめていない",
-      fix: "台帳をコミットするか、--base <ref> で比べる相手を指す",
+      ledger: activeLedgerDir(root),
+      message: "no git commit found; skipped checking removed claims",
+      fix: "Commit the ledger or pass `--base <ref>` to compare against.",
     });
     return out;
   }
@@ -191,9 +205,72 @@ function retirements(root: string, now: Ledger, base: string | undefined): Probl
         level: "error",
         ledger: c.ledger,
         claim: c.id,
-        message: `主張が消えたのに、retired にない（${ref} にはあった）`,
-        fix: `retired に ${c.id.slice(c.id.indexOf("/") + 1)}: と reason: を書く。消すつもりがなかったなら、主張を戻す`,
+        message: `claim removed without a \`retired\` entry (present at ${ref})`,
+        fix: `Add \`${c.id.slice(c.id.indexOf("/") + 1)}:\` with \`reason:\` under \`retired:\`, or restore the claim.`,
       });
+  return out;
+}
+
+/** Rule 7: decisions.jsonl is append-only and every line is valid JSON. */
+function decisionsAppendOnly(root: string, base: string | undefined): Problem[] {
+  const out: Problem[] = [];
+  const ref = base ?? "HEAD";
+  for (const dir of LEDGER_DIRS) {
+    const rel = `${dir}/decisions.jsonl`;
+    const abs = join(root, rel);
+    const hasNow = existsSync(abs);
+    const nowText = hasNow ? readFileSync(abs, "utf8") : undefined;
+    if (nowText !== undefined) {
+      const lines = nowText.split("\n").filter((l) => l.trim() !== "");
+      for (const [i, line] of lines.entries()) {
+        try {
+          const obj = JSON.parse(line) as Record<string, unknown>;
+          if (typeof obj.claim !== "string" || typeof obj.answer !== "string") {
+            out.push({
+              code: "E107",
+              level: "error",
+              ledger: rel,
+              message: `decisions.jsonl line ${i + 1} is missing required fields (claim, answer)`,
+              fix: "Record decisions via `tug decide` instead of editing decisions.jsonl by hand.",
+            });
+          }
+        } catch {
+          out.push({
+            code: "E107",
+            level: "error",
+            ledger: rel,
+            message: `decisions.jsonl line ${i + 1} is not valid JSON`,
+            fix: "Restore valid JSONL via git and append new decisions with `tug decide`.",
+          });
+        }
+      }
+    }
+    const baseRes = git(root, ["show", `${ref}:./${rel}`]);
+    if (!baseRes.ok) continue;
+    const prevLines = baseRes.out.split("\n").filter((l) => l.trim() !== "");
+    if (!hasNow || nowText === undefined) {
+      out.push({
+        code: "E107",
+        level: "error",
+        ledger: rel,
+        message: `${rel} was deleted since ${ref}`,
+        fix: `Restore ${rel}; human decisions are append-only.`,
+      });
+      continue;
+    }
+    const curLines = nowText.split("\n").filter((l) => l.trim() !== "");
+    const broken =
+      curLines.length < prevLines.length || prevLines.some((line, idx) => curLines[idx] !== line);
+    if (broken) {
+      out.push({
+        code: "E107",
+        level: "error",
+        ledger: rel,
+        message: `${rel} had existing entries modified or removed since ${ref}`,
+        fix: "Revert edits to previous decision lines; only append new lines via `tug decide`.",
+      });
+    }
+  }
   return out;
 }
 
@@ -205,17 +282,17 @@ export async function check(root: string, opts: { base?: string } = {}): Promise
     problems.push({
       code: "E100",
       level: "error",
-      ledger: LEDGER_DIR,
-      message: `台帳がない（${LEDGER_DIR}/*.yaml を探した）`,
-      fix: `${LEDGER_DIR}/<領域>.yaml に area: と claims: を書く`,
+      ledger: activeLedgerDir(root),
+      message: "no ledger found (looked for tug/*.yaml and confidence/*.yaml)",
+      fix: "Create tug/<area>.yaml with `area:` and `claims:` (or run `tug find` without a ledger).",
     });
   const texts = new Map<string, string | null>();
   for (const c of ledger.claims) {
-    problems.push(...sources(c), ...joinsNamed(c));
-    for (const j of c.joins) problems.push(...joinFound(root, c, j, texts));
-    problems.push(...wholeFileTests(c));
+    problems.push(...sources(c), ...seamsNamed(c), ...fakesBound(c, ledger.claims));
+    for (const j of c.seams) problems.push(...seamFound(root, c, j, texts));
   }
   problems.push(...retirements(root, ledger, opts.base));
+  problems.push(...decisionsAppendOnly(root, opts.base));
   return { claims: ledger.claims.length, ledgers: files.length, problems };
 }
 
@@ -226,15 +303,15 @@ export function formatCheck(r: CheckResult): string {
     const fields = Object.entries(p.fields ?? {});
     const w = Math.max(0, ...fields.map(([k]) => k.length)) + 1;
     for (const [k, v] of fields) lines.push(`  ${`${k}:`.padEnd(w + 1)}${v}`);
-    lines.push(`  直し方: ${p.fix}`);
+    lines.push(`  fix: ${p.fix}`);
   }
   const errors = r.problems.filter((p) => p.level === "error").length;
   const warnings = r.problems.length - errors;
   if (lines.length) lines.push("");
   lines.push(
     errors || warnings
-      ? `主張 ${r.claims} 件: 誤り ${errors} 件、警告 ${warnings} 件`
-      : `主張 ${r.claims} 件、問題なし`,
+      ? `${r.claims} claim(s): ${errors} error(s), ${warnings} warning(s)`
+      : `${r.claims} claim(s), no problems`,
   );
   return lines.join("\n");
 }
