@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { applyEdit, generateBreaks } from "../src/breaks.ts";
-import { hiddenCandidates, pickHidden } from "../src/hidden.ts";
-import { findSymbol, locateCode, parseSource } from "../src/symbols.ts";
+import { applyEdit, generateBreaks } from "../src/ast/breaks.ts";
+import { hiddenCandidates, pickHidden } from "../src/ast/hidden.ts";
+import { findSymbol, locateCode, parseSource } from "../src/ast/source.ts";
 
 function region(text: string, symbol: string, code: string) {
   const s = findSymbol(parseSource("src/x.ts", text), symbol);

@@ -5,16 +5,21 @@ import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
-import { audit, formatAudit } from "./audit.ts";
-import { check, formatCheck, UsageError } from "./check.ts";
-import { askQuestions, formatAskChat, recordDecision } from "./decisions.ts";
-import { find, formatFind, formatPropose, type Target, TargetError } from "./find.ts";
-import { BASELINE, formatComment, formatGuard, GUARD_OUT, guard } from "./guard.ts";
-import { diffTargets, hotspots } from "./hotspots.ts";
-import { loadLedger } from "./ledger.ts";
-import { prove, selectClaims } from "./prove.ts";
-import { formatProof, saveResults } from "./results.ts";
-import type { RunnerOption } from "./run.ts";
+import { audit, formatAudit } from "./commands/audit/index.ts";
+import { check, formatCheck } from "./commands/check/index.ts";
+import { askQuestions, formatAskChat, recordDecision } from "./commands/decisions/index.ts";
+import {
+  diffTargets,
+  find,
+  formatFind,
+  formatPropose,
+  hotspots,
+  type Target,
+} from "./commands/find/index.ts";
+import { BASELINE, formatComment, formatGuard, GUARD_OUT, guard } from "./commands/guard/index.ts";
+import { formatProof, runProveCommand } from "./commands/prove/index.ts";
+import { parseDuration, parseJobs, parseRunner, parseTargetSpec } from "./core/args.ts";
+import { TargetError, UsageError } from "./core/errors.ts";
 
 const DEFAULT_JOBS = String(Math.max(1, Math.min(4, availableParallelism())));
 
@@ -42,27 +47,6 @@ const USAGE = `Usage: tug <command>
 See README.md for the full design.`;
 
 const root = process.cwd();
-
-export function parseDuration(v: string): number {
-  const m = /^(\d+)(ms|s|m)$/.exec(v);
-  if (!m) throw new UsageError(`"${v}" is not a valid duration (use e.g. 120s, 500ms, 2m)`);
-  const n = Number(m[1]);
-  return m[2] === "ms" ? n : m[2] === "s" ? n * 1000 : n * 60_000;
-}
-
-function parseJobs(v: string): number {
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 1) throw new UsageError(`--jobs "${v}" must be an integer >= 1`);
-  return n;
-}
-
-const VALID_RUNNERS = new Set<RunnerOption>(["auto", "bun", "vitest", "jest", "playwright"]);
-
-function parseRunner(v: string): RunnerOption {
-  if (!VALID_RUNNERS.has(v as RunnerOption))
-    throw new UsageError(`--runner "${v}" must be one of: auto, bun, vitest, jest, playwright`);
-  return v as RunnerOption;
-}
 
 async function auditCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -108,20 +92,14 @@ async function proveCommand(args: string[]): Promise<number> {
       keep: { type: "boolean", default: false },
     },
   });
-  const ledger = await loadLedger(root);
-  const broken = ledger.problems.filter((p) => p.code === "E100");
-  if (broken.length)
-    throw new UsageError(`cannot read ledger (run \`tug check\`): ${broken[0]?.message}`);
-  const claims = selectClaims(ledger.claims, positionals);
-  if (typeof claims === "string") throw new UsageError(`no claim matches "${claims}"`);
-  const p = await prove(root, claims, {
+  const p = await runProveCommand(root, {
+    names: positionals,
     timeoutMs: parseDuration(values.timeout),
     jobs: parseJobs(values.jobs),
     runner: parseRunner(values.runner),
     keep: values.keep,
     log: (l) => console.error(l),
   });
-  saveResults(root, p, claims);
   console.log(values.json ? JSON.stringify(p, null, 2) : formatProof(p));
   return p.claims.every((c) => c.state === "held") ? 0 : 1;
 }
@@ -147,33 +125,30 @@ async function findCommand(args: string[]): Promise<number> {
       "propose-out": { type: "string" },
     },
   });
-  let targets: Target[];
   const modes = [values.hotspots, values.diff !== undefined, positionals.length > 0].filter(
     Boolean,
   );
   if (modes.length > 1)
     throw new UsageError("specify only one of <file>#<symbol>, --diff <ref>, or --hotspots");
 
+  let targets: Target[];
   if (values.diff !== undefined) {
     targets = diffTargets(root, values.diff);
     if (targets.length === 0) {
-      if (values.json)
-        console.log(
-          JSON.stringify(
-            {
-              version: 1,
-              dirty: true,
-              ms: 0,
-              testFiles: 0,
-              testRuns: 0,
-              failingFiles: [],
-              targets: [],
-            },
-            null,
-            2,
-          ),
-        );
-      else console.log(`No changed functions found since ${values.diff}.`);
+      const empty = {
+        version: 1,
+        dirty: true,
+        ms: 0,
+        testFiles: 0,
+        testRuns: 0,
+        failingFiles: [],
+        targets: [],
+      };
+      console.log(
+        values.json
+          ? JSON.stringify(empty, null, 2)
+          : `No changed functions found since ${values.diff}.`,
+      );
       return 0;
     }
   } else if (values.hotspots) {
@@ -197,12 +172,7 @@ async function findCommand(args: string[]): Promise<number> {
   } else {
     if (positionals.length === 0)
       throw new UsageError("specify <file>#<symbol>, --diff <ref>, or --hotspots");
-    targets = positionals.map((p) => {
-      const at = p.indexOf("#");
-      if (at <= 0 || at === p.length - 1)
-        throw new UsageError(`"${p}" must have the form <file>#<symbol>`);
-      return { file: p.slice(0, at), symbol: p.slice(at + 1) };
-    });
+    targets = positionals.map(parseTargetSpec);
   }
   try {
     const r = await find(root, targets, {
@@ -266,7 +236,6 @@ async function guardCommand(args: string[]): Promise<number> {
     ...(seed ? { seed } : {}),
   });
   if (values.comment !== undefined) await Bun.write(values.comment, formatComment(r));
-  // The result holds every hidden break; it goes to --out only, never to stdout/logs.
   const { result: _, ...shown } = r;
   console.log(values.json ? JSON.stringify(shown, null, 2) : formatGuard(r));
   return r.ok ? 0 : 1;
@@ -356,7 +325,6 @@ if (command === "--version") {
   try {
     process.exit(await run(rest));
   } catch (e) {
-    // 1 is kept for "ran, and found something"; anything that kept tug from running is 2.
     if (!(e instanceof UsageError) && !(e as { code?: string }).code?.startsWith("ERR_PARSE_ARGS"))
       console.error((e as Error).stack);
     console.error(`tug ${command}: ${(e as Error).message}`);

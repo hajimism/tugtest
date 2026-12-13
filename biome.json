@@ -18,9 +18,82 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "fs": "Use node:fs instead.",
+              "path": "Use node:path instead.",
+              "os": "Use node:os instead.",
+              "child_process": "Use node:child_process instead.",
+              "crypto": "Use node:crypto instead."
+            }
+          }
+        }
+      }
     }
   },
+  "overrides": [
+    {
+      "includes": [
+        "src/core/**",
+        "src/ast/**",
+        "src/runtime/report.ts",
+        "src/runtime/judge.ts",
+        "src/commands/guard/ratchet.ts",
+        "src/commands/audit/analyze.ts",
+        "src/commands/audit/rules.ts",
+        "src/commands/find/candidates.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:fs": "Pure modules must not perform filesystem I/O. Move I/O to infra/, runtime/, ledger/, or commands/*/index.ts.",
+                  "node:fs/promises": "Pure modules must not perform filesystem I/O.",
+                  "node:child_process": "Pure modules must not spawn subprocesses.",
+                  "node:os": "Pure modules must not depend on OS environment.",
+                  "fs": "Pure modules must not perform filesystem I/O.",
+                  "child_process": "Pure modules must not spawn subprocesses.",
+                  "os": "Pure modules must not depend on OS environment."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/core/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../*"],
+                    "message": "Layer 0 (src/core/) must not import from higher layers."
+                  }
+                ],
+                "paths": {
+                  "node:fs": "Pure modules must not perform filesystem I/O.",
+                  "node:child_process": "Pure modules must not spawn subprocesses.",
+                  "node:os": "Pure modules must not depend on OS environment."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double"

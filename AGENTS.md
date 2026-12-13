@@ -16,8 +16,16 @@ Seam-verification CLI for TypeScript: it pulls on the seams where a project's pa
 
 ## Layout
 
-- `src/`: the CLI (`src/cli.ts`) and everything it runs.
-- `tests/`: `bun test`.
+- `src/`: layered one-way DAG enforced by `tests/arch.test.ts` (zero cycles, <= 350 lines/file):
+  - `src/core/`: Layer 0 pure domain types, errors, hashing, text helpers.
+  - `src/infra/`: Layer 1 git, isolated worktree copies, test-file discovery.
+  - `src/ast/`: Layer 1 pure oxc-parser AST symbol/code locating, break generation, probe placement.
+  - `src/runtime/`: Layer 2 multi-runner detection & execution, probe sinks, pure report parsing & 2-run judgment.
+  - `src/ledger/`: Layer 2 ledger YAML schema, git historical ledger, `.tug/` state & `decisions.jsonl` stores.
+  - `src/engine/`: Layer 3 shared seam-verification pipeline (`plan.ts`, `verify.ts`).
+  - `src/commands/<name>/`: Layer 4 per-command orchestration, pure rules/ratchet, and formatters (no cross-command imports).
+  - `src/cli.ts`: Layer 5 thin CLI entry point.
+- `tests/`: `bun test` (including `tests/arch.test.ts` for layer, purity, git-adapter, unused-export, and line-limit invariants, and `tests/json-contract.test.ts` for CLI `--json` v1 contracts).
 - `tug/`: dogfooded thin ledger for `tugtest` itself.
 - `adr/`: decision records.
 - `acceptance/`: acceptance runs against real projects (`acceptance/dek/` is dek `b5db9910`).

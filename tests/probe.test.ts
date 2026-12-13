@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { placeProbes, probeExpression, readHits, startHttpSink } from "../src/probe.ts";
-import { scriptAt } from "../src/script.ts";
-import { syntaxError } from "../src/symbols.ts";
+import { placeProbes, probeExpression } from "../src/ast/probe.ts";
+import { scriptAt } from "../src/ast/script.ts";
+import { syntaxError } from "../src/ast/source.ts";
+import { readHits, startHttpSink } from "../src/runtime/probe-sink.ts";
 
 const target = (file = "/tmp/tug-hits") => ({ file, url: "http://127.0.0.1:9/p" });
 

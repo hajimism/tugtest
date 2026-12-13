@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseLedger } from "../src/ledger.ts";
+import { parseLedger } from "../src/ledger/schema.ts";
 
 const SAMPLE = `# tug/signup.yaml
 area: signup

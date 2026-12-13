@@ -6,7 +6,7 @@
 // Prints the table of truth against judgement, the false holds, and every claim that differs, with
 // each break's outcome so the difference can be explained. Exits 1 if there is a false hold.
 import { readFileSync } from "node:fs";
-import type { Proof } from "../src/prove.ts";
+import type { Proof } from "../src/core/types.ts";
 
 const STATES = ["held", "unreached", "survived", "undetermined", "untested"] as const;
 

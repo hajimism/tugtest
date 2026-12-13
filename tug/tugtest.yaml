@@ -6,7 +6,7 @@ claims:
     text: Probe normalizes Windows backslashes before embedding the file sink path
     source: spec adr/0015-rename-to-tugtest-and-redesign-verification-workflow.md
     seams:
-      - in: src/probe.ts#probeExpression
+      - in: src/ast/probe.ts#probeExpression
         code: 'const normFile = target.file.replaceAll("\\", "/");'
         breaks: ['const normFile = target.file;']
     tests:
@@ -16,7 +16,7 @@ claims:
     text: Test-name patterns are scoped per test file to prevent cross-file false reach
     source: spec adr/0015-rename-to-tugtest-and-redesign-verification-workflow.md
     seams:
-      - in: src/run.ts#invocations
+      - in: src/runtime/runner.ts#invocations
         code: byFile.set(f, set);
     tests:
       - tests/run.test.ts > invocations > scopes named test patterns per file so cross-file same-named tests never collide
@@ -25,7 +25,7 @@ claims:
     text: Arid console/logger statements are skipped only when excludeArid is enabled
     source: spec adr/0015-rename-to-tugtest-and-redesign-verification-workflow.md
     seams:
-      - in: src/breaks.ts#generateBreaks
+      - in: src/ast/breaks.ts#generateBreaks
         code: if (opts.excludeArid && isAridCall(e)) return;
     tests:
       - tests/breaks.test.ts > generateBreaks > arid logging statements are excluded only when excludeArid is true

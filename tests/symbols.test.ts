@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { findSymbol, locateCode, parseSource } from "../src/symbols.ts";
+import { findSymbol, locateCode, parseSource } from "../src/ast/source.ts";
 
 const COMMANDS = `import { result } from "./result.ts";
 

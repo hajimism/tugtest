@@ -5,8 +5,8 @@ import {
   generateOrderBreaks,
   ledgerBreak,
   validity,
-} from "../src/breaks.ts";
-import { findSymbol, locateCode, parseSource } from "../src/symbols.ts";
+} from "../src/ast/breaks.ts";
+import { findSymbol, locateCode, parseSource } from "../src/ast/source.ts";
 
 function region(text: string, symbol: string, code: string, file = "src/x.ts") {
   const s = findSymbol(parseSource(file, text), symbol);

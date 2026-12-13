@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { candidatesIn } from "../src/find.ts";
-import { findSymbol, parseSource } from "../src/symbols.ts";
+import { findSymbol, parseSource } from "../src/ast/source.ts";
+import { candidatesIn } from "../src/commands/find/candidates.ts";
 import { ct, git, project, write } from "./helpers.ts";
 
 setDefaultTimeout(120_000);

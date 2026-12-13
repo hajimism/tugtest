@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { audit } from "../src/audit.ts";
+import { audit } from "../src/commands/audit/index.ts";
 import { ct, project, write } from "./helpers.ts";
 
 describe("tug audit (static test-integrity)", () => {
