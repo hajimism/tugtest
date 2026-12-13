@@ -1,3 +1,13 @@
 [tools]
 bun = "1.4"
 "github:joshrotenberg/adrs" = "0.12.1"
+hk = "2.16.0"
+
+[env]
+_.path = ["node_modules/.bin"]
+
+[tasks.pre-commit]
+run = "hk run pre-commit"
+
+[tasks.verify]
+run = "bun --bun run verify"

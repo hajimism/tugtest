@@ -28,6 +28,31 @@ jobs:
       - run: bun run typecheck
       - run: bun test
 
+  # Dogfood tugtest on its own seams and tests.
+  dogfood:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.0
+      - run: bun install --frozen-lockfile
+      - name: Static test-integrity & PR diff audit
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            bun src/cli.ts audit --diff "origin/${{ github.base_ref }}"
+          else
+            bun src/cli.ts audit
+          fi
+      - name: Validate dogfood ledger
+        run: bun src/cli.ts check
+      - name: Prove dogfood seams
+        run: bun src/cli.ts prove
+
   # The decision records, checked by the adrs that mise.toml pins.
   adr:
     runs-on: ubuntu-latest

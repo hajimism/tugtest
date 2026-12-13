@@ -1,0 +1,39 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+// Shared checks used by `hk check`, `hk fix`, and `pre-commit` in parallel.
+steps {
+  ["biome"] {
+    glob = List("src/**/*.ts", "tests/**/*.ts", "acceptance/**/*.ts", "biome.json")
+    check = "bunx --bun biome ci ."
+    fix = "bunx --bun biome check --write --no-errors-on-unmatched {{files}}"
+  }
+  ["typecheck"] {
+    glob = List("src/**/*.ts", "tests/**/*.ts", "acceptance/**/*.ts", "tsconfig.json")
+    check = "bun --bun run typecheck"
+  }
+  ["arch"] {
+    glob = List("src/**/*.ts", "tests/arch.test.ts")
+    check = "bun test tests/arch.test.ts"
+  }
+  ["tug-audit"] {
+    glob = List("tests/**/*.ts", "src/commands/audit/**/*.ts")
+    check = "bun src/cli.ts audit"
+  }
+  ["tug-check"] {
+    glob = List("tug/**", "src/**/*.ts")
+    check = "bun src/cli.ts check"
+  }
+  ["adrs-doctor"] {
+    glob = List("adr/**/*.md", "adrs.toml")
+    check = "adrs doctor"
+  }
+}
+
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+}
