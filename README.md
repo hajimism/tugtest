@@ -20,6 +20,14 @@ An AI coding agent can turn your test suite green by weakening an assertion, moc
 | Test passes locally against visible mutations, but breaks in CI on unseen faults | — | Same mutations locally & in CI | **`tug guard`** (CI holdout breaks seeded by `TUG_SEED`) |
 | Confidence silently degrades on a later PR (or turns into timeout/flakiness) | No ratchet | Threshold only | **`tug guard --require-baseline`** (per-claim ratchet) |
 
+### Where `tugtest` fits alongside PBT and formal methods
+
+Formal methods (TLA+, Quint, Alloy) and Property-Based Testing (PBT, e.g. `fast-check`) are great for the **1–15% core** where mathematical rigor pays off — complex state machines, concurrency, and pure calculation logic. Running them across an entire app is too heavy, and they still have a blind spot one layer outside: **the 80–90% of application code that simply wires parts together** (handlers, option forwarding, guards, call ordering, mocks).
+
+`tugtest` is designed to pair with them rather than replace them:
+- Keep **pure cores** separate from **I/O wiring** so pure logic is easy to PBT and wiring seams are sharp for `tug`.
+- Don't try to put every function in a ledger — use `tug audit` / `tug find --diff` day-to-day, and pin only critical paths, `--hotspots`, and real bugs (`source: defect`) in `tug/*.yaml` so once a bug is fixed, `tug guard` ratchets it shut permanently.
+
 ---
 
 ## Progressive Adoption (Zero Config -> Ratchet)
