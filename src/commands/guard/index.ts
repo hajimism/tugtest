@@ -13,6 +13,7 @@ import { isCaptured } from "../../ledger/captured.ts";
 import { ledgerAt } from "../../ledger/git-ledger.ts";
 import { type Claim, LEDGER_DIRS, loadLedger, type Seam } from "../../ledger/schema.ts";
 import { STATE_DIR, saveDisclosed } from "../../ledger/state.ts";
+import { inputGraph, reuseReason } from "./inputs.ts";
 import {
   breakKey,
   computeChanges,
@@ -33,6 +34,7 @@ type GuardOptions = {
   out: string;
   base?: string;
   all: boolean;
+  incremental?: string;
   requireBaseline?: boolean;
   jobs?: number;
   runner?: RunnerOption;
@@ -121,22 +123,33 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
   );
 
   const prints = new Map(ledger.claims.map((c) => [c.id, fingerprint(root, c)]));
-  const redo = ledger.claims.filter((c) => {
-    const b = before[c.id];
-    const p = prints.get(c.id);
-    if (
-      isCaptured(c.id) ||
-      opts.all ||
-      b === undefined ||
-      b.entry !== p?.entry ||
-      !same(b.joins, p?.joins) ||
-      !same(b.tests, p?.tests)
-    )
-      return true;
+  const graph = opts.incremental
+    ? inputGraph(root, {
+        context: opts.incremental,
+        timeoutMs: opts.timeoutMs,
+        runner: opts.runner ?? "auto",
+        ...(opts.seed ? { seed: opts.seed } : {}),
+      })
+    : undefined;
+  const keys = new Map<string, string>();
+  const reasons: Record<string, number> = {};
+  const now = Date.now();
+  const decide = (c: Claim) => {
+    const b = before[c.id],
+      p = prints.get(c.id);
+    const key = graph?.(c);
+    if (key) keys.set(c.id, key);
+    if (opts.all) return "forced";
+    if (!b) return "new";
+    if (b.entry !== p?.entry || !same(b.joins, p?.joins) || !same(b.tests, p?.tests))
+      return "claim";
+    if (graph) return reuseReason(b, key, now);
+    if (isCaptured(c.id)) return "historical";
+    if (b.inputs) return "mode";
     if (hasSharedSourceDiff) {
-      if (c.seams.some((s) => diffFiles.has(s.file))) return true;
+      if (c.seams.some((s) => diffFiles.has(s.file))) return "diff";
       for (const tf of c.tests.map((t) => t.file)) {
-        if (diffFiles.has(tf)) return true;
+        if (diffFiles.has(tf)) return "diff";
         const tfText = readFile(root, tf);
         if (tfText) {
           for (const df of diffFiles) {
@@ -144,33 +157,46 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
               .split("/")
               .pop()
               ?.replace(/\.[cm]?[jt]sx?$/, "");
-            if (stem && tfText.includes(stem)) return true;
+            if (stem && tfText.includes(stem)) return "diff";
           }
         }
       }
     }
-    return false;
+    return "legacy";
+  };
+  const redo = ledger.claims.filter((c) => {
+    const why = decide(c);
+    reasons[why] = (reasons[why] ?? 0) + 1;
+    return why !== "matched" && why !== "legacy";
   });
 
   const index = indexBaseline(before);
   const seed = opts.seed;
-  const proof = await verifyClaims(root, redo, {
-    timeoutMs: opts.timeoutMs,
-    includeDisclosed: false,
-    ...(opts.jobs !== undefined ? { jobs: opts.jobs } : {}),
-    ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
-    ...(opts.log ? { log: opts.log } : {}),
-    ...(seed
+  const proof =
+    redo.length === 0
       ? {
-          extraBreaks: (_c: Claim, j: Seam, t: string, loc: Span, symbolLoc: Span) =>
-            hiddenFor(seed, j, t, loc, symbolLoc),
+          commit: gitTry(root, ["rev-parse", "--verify", "HEAD"]).out.trim(),
+          startedAt: new Date().toISOString(),
+          claims: [],
+          testRuns: 0,
         }
-      : {}),
-    recheck: (c, j, br) =>
-      (isCaptured(c.id) && br.from === "ledger") ||
-      index.detectedBefore.has(`${c.id}\0${breakKey(j, br)}`) ||
-      index.losesHold(c.id, j, br),
-  });
+      : await verifyClaims(root, redo, {
+          timeoutMs: opts.timeoutMs,
+          includeDisclosed: false,
+          ...(opts.jobs !== undefined ? { jobs: opts.jobs } : {}),
+          ...(opts.runner !== undefined ? { runner: opts.runner } : {}),
+          ...(opts.log ? { log: opts.log } : {}),
+          ...(seed
+            ? {
+                extraBreaks: (_c: Claim, j: Seam, t: string, loc: Span, symbolLoc: Span) =>
+                  hiddenFor(seed, j, t, loc, symbolLoc),
+              }
+            : {}),
+          recheck: (c, j, br) =>
+            (isCaptured(c.id) && br.from === "ledger") ||
+            index.detectedBefore.has(`${c.id}\0${breakKey(j, br)}`) ||
+            index.losesHold(c.id, j, br),
+        });
 
   const result: GuardFile = {
     version: 1,
@@ -179,11 +205,31 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
     seeded: seed !== undefined,
     claims: {},
   };
+  const byId = new Map(proof.claims.map((x) => [x.id, x]));
+  const reuse: GuardReport["reuse"] = {
+    verified: redo.length,
+    reused: ledger.claims.length - redo.length,
+    reasons,
+  };
   for (const c of ledger.claims) {
     const p = prints.get(c.id) as ReturnType<typeof fingerprint>;
-    const fresh = proof.claims.find((x) => x.id === c.id);
-    if (fresh) result.claims[c.id] = { state: fresh.state, carried: false, ...p, result: fresh };
-    else result.claims[c.id] = { ...(before[c.id] as GuardClaim), carried: true };
+    const fresh = byId.get(c.id);
+    const inputs = keys.get(c.id);
+    if (fresh)
+      result.claims[c.id] = {
+        state: fresh.state,
+        carried: false,
+        verifiedAt: proof.startedAt,
+        ...(inputs ? { inputs } : {}),
+        ...p,
+        result: fresh,
+      };
+    else {
+      const old = before[c.id] as GuardClaim;
+      result.claims[c.id] = { ...old, carried: true };
+      if (old.verifiedAt && (!reuse.oldest || old.verifiedAt < reuse.oldest))
+        reuse.oldest = old.verifiedAt;
+    }
   }
 
   const live = new Set(ledger.claims.map((c) => c.id));
@@ -218,6 +264,7 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
     ledgerChanged,
     changes,
     disclosed,
+    reuse,
     testRuns: proof.testRuns,
     ms: Math.round(performance.now() - t0),
     result,

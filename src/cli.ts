@@ -95,6 +95,7 @@ async function guardCommand(args: string[]): Promise<number> {
       baseline: { type: "string", default: BASELINE },
       out: { type: "string", default: GUARD_OUT },
       "require-baseline": { type: "boolean", default: false },
+      incremental: { type: "string" },
       all: { type: "boolean", default: false },
       jobs: { type: "string", default: DEFAULT_JOBS },
       runner: { type: "string", default: "auto" },
@@ -104,12 +105,15 @@ async function guardCommand(args: string[]): Promise<number> {
       timeout: { type: "string", default: "120s" },
     },
   });
+  if (values.incremental !== undefined && !values.incremental.trim())
+    throw new UsageError("--incremental requires a nonempty environment key");
   const seed = process.env.TUG_SEED ?? process.env.CT_SEED;
   if (!seed && !values.quiet) console.error("tug guard: TUG_SEED not set; skipping holdout breaks");
   const r = await guard(root, {
     baseline: values.baseline,
     out: values.out,
     all: values.all,
+    ...(values.incremental ? { incremental: values.incremental } : {}),
     requireBaseline: values["require-baseline"],
     jobs: parseJobs(values.jobs),
     runner: parseRunner(values.runner),

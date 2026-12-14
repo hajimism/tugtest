@@ -14,6 +14,10 @@ inputs:
     description: "Path to the guard baseline JSON file."
     required: false
     default: ".tug/baseline.json"
+  incremental-context:
+    description: "Opt in to 24h reuse for hermetic Bun tests. Change this key when external inputs change."
+    required: false
+    default: ""
   require-baseline:
     description: "Fail closed if the baseline file is missing or unreadable."
     required: false
@@ -125,6 +129,8 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        TUG_PROMOTE: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        TUG_INCREMENTAL_CONTEXT: ${{ inputs.incremental-context }}
         TUG_SEED: ${{ inputs.seed }}
       run: |
         if ! compgen -G "tug/*.yaml" >/dev/null && ! compgen -G "confidence/*.yaml" >/dev/null; then
@@ -141,6 +147,9 @@ runs:
           CHECK_ARGS+=("--base" "${{ steps.ref.outputs.base }}")
           GUARD_ARGS+=("--base" "${{ steps.ref.outputs.base }}")
         fi
+        if [ -n "$TUG_INCREMENTAL_CONTEXT" ]; then
+          GUARD_ARGS+=(--incremental "$TUG_INCREMENTAL_CONTEXT")
+        fi
         if [ "${{ inputs.require-baseline }}" = "true" ]; then
           GUARD_ARGS+=("--require-baseline")
         fi
@@ -155,7 +164,7 @@ runs:
         echo "comment-file=.tug/comment.md" >> "$GITHUB_OUTPUT"
 
         # On default-branch pushes, promote the fresh guard result to become the cached baseline.
-        if [ "${{ github.event_name }}" = "push" ] && [ -f ".tug/guard.json" ]; then
+        if [ "$CODE" -eq 0 ] && [ "$TUG_PROMOTE" = "true" ] && [ -f ".tug/guard.json" ]; then
           cp .tug/guard.json "${{ inputs.baseline }}"
         fi
 

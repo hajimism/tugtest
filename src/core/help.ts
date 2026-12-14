@@ -132,7 +132,7 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
   },
   guard: {
     usage:
-      "tug guard [--base <ref>] [--baseline <file>] [--out <file>] [--require-baseline] [--all] [--runner <mode>] [--jobs <n>] [--comment <file>] [--quiet] [--json]",
+      "tug guard [--base <ref>] [--baseline <file>] [--out <file>] [--require-baseline] [--incremental <context>] [--all] [--runner <mode>] [--jobs <n>] [--comment <file>] [--quiet] [--json]",
     summary: "Ratchet CI gate: stop only when won confidence is lost, plus TUG_SEED holdouts",
     examples: [
       "tug guard --json --quiet",
@@ -146,6 +146,11 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
       },
       { flag: "--out <file>", description: "Guard output file path (default: .tug/guard.json)" },
       { flag: "--require-baseline", description: "Fail closed if baseline file does not exist" },
+      {
+        flag: "--incremental <context>",
+        description:
+          "Reuse held results for static Bun suites for up to 24h. Change the key when external inputs change.",
+      },
       { flag: "--all", description: "Re-prove all claims instead of carrying unchanged ones" },
       {
         flag: "--comment <file>",
@@ -171,6 +176,7 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
       "ledgerChanged[]",
       "changes[]",
       "disclosed[]",
+      "reuse",
       "testRuns",
       "ms",
     ],

@@ -167,6 +167,7 @@ export async function runTests(
       tails.push(`${out}\n${err}`.trim());
       if (existsSync(report)) {
         const body = readFileSync(report, "utf8");
+        rmSync(report, { force: true });
         const parsed =
           g.runner === "jest"
             ? parseJestJson(body, cwd, realRoot)

@@ -38,7 +38,7 @@ tug guard
 - Preview first. Select one existing changed function and one added or modified test file from a single-parent commit. Omit selectors when unambiguous. The selected function and test file must still match the fix.
 - Only the function reverts to its parent text. Other code and dependencies stay current. Review the edit and failing test before using `--write`. It creates a new ledger without overwriting existing files.
 - With `--json`, `improved: true` requires both test versions to pass on fixed code, two misses by the parent tests and two assertion failures by the fix tests on the inverse. A verified edit can also be saved when parent tests were absent, never reached the code or already caught it. Broken baselines and inconclusive runs prevent saving.
-- Guard replays saved defects every time, including the first CI run. You can update test bindings and descriptions. E108 flags a mismatch between the ID and recorded edit or source. If a refactor invalidates the anchor, retire the old claim with a reason and provide a replacement.
+- By default, guard replays saved defects every time, including the first CI run. You can update test bindings and descriptions. E108 flags a mismatch between the ID and recorded edit or source. If a refactor invalidates the anchor, retire the old claim with a reason and provide a replacement.
 - Multi-function reversals and automatic rename tracking are unsupported. See the [real fixes and negative control](acceptance/dek/README.md).
 
 ## Find missing assertions without a prior fix
@@ -167,6 +167,15 @@ TUG_SEED="$CI_TUG_SEED" tug guard \
 - **Holdout breaks**: Seeded deterministically from `TUG_SEED` and seam code (widening to the enclosing symbol when a 1-line seam has fewer than 2 candidates). Hidden breaks are never printed to stdout; if one survives, it is disclosed in the PR comment **and** written to `.tug/disclosed.json` so developers can reproduce it locally with `tug prove`.
 - **Fail-closed option**: `--require-baseline` prevents CI from silently passing when a baseline artifact is missing or corrupted.
 
+#### Scaling guard
+
+Identical explicit test selections share a reach run. Each break still gets its own verification. For deterministic Bun suites with explicit tests and local static imports, opt in with `tug guard --incremental linux-bun-v1` or the Action input `incremental-context: linux-bun-v1`.
+
+- Keep the context stable across commits and change it when external inputs such as the CI image or environment change. Static analysis cannot establish determinism. Leave reuse off for suites that depend on clocks, randomness, services or untracked fixtures.
+- Only matching `held` evidence under 24 hours old qualifies. Reuse preserves its original timestamp. Changes to claims, test files, transitive imports, tracked configuration, runtime, timeout or seed trigger fresh checks. Unsupported dependencies such as dynamic imports and third-party packages also trigger fresh checks.
+- Start with `tug guard --all --incremental linux-bun-v1`. Promote a successful trusted main-branch `.tug/guard.json` to `.tug/baseline.json`. Restore it on PRs and add `--require-baseline`. Run the full command periodically. The Action promotes results on successful guard runs on default-branch pushes.
+- In `--json`, inspect `reuse.verified`, `reuse.reused`, `reuse.reasons` and the oldest known reused verification time (`reuse.oldest`). See the [scale experiment](acceptance/scale.md).
+
 ### Layer 4 — Counterfactual Human Intent Loop (`tug ask`, `tug decide`)
 
 When a claim has `source: impl` (inferred from code) and breaking its seam goes unnoticed, `tug ask` turns it into a concrete counterfactual question (with code context and `git blame` owner):
@@ -207,7 +216,7 @@ tug guide --format skill > .claude/skills/tugtest/SKILL.md
 | `tug audit [--diff <ref>] [--strict] [--json]` | `<1s` static test-integrity & PR anti-tampering gate |
 | `tug find <file#symbol> \| --diff <ref> \| --hotspots [flags]` | Zero-config seam discovery, reach map, break scan, and `--propose` ledger drafting |
 | `tug prove [claim...] [--runner auto\|bun\|vitest\|jest\|playwright] [--jobs N] [-q] [--json]` | Reach + break + 2-run confirmation for ledger claims (`.tug/results.json`) |
-| `tug guard [--base <ref>] [--baseline <file>] [--require-baseline] [--runner ...] [--comment <file>] [-q] [--json]` | CI ratchet + `TUG_SEED` holdout breaks + `.tug/disclosed.json` |
+| `tug guard [--all] [--incremental <context>] [--base <ref>] [--baseline <file>] [--require-baseline] [--runner ...] [--comment <file>] [-q] [--json]` | CI ratchet + `TUG_SEED` holdout breaks + `.tug/disclosed.json` |
 | `tug check [--base <ref>] [--json]` | Ledger rules 1–4, 6, 7 (sources, seams, `order:`, fake contracts, retirements, append-only decisions) |
 | `tug ask [--format chat\|json] [--json] [--limit N]` | Counterfactual questions for unconfirmed / surviving claims |
 | `tug decide <id> <spec\|bug\|ignore\|rewrite\|unsure> --quote "<words>" [--json]` | Record human intent in append-only `tug/decisions.jsonl` |

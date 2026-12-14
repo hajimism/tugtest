@@ -31,6 +31,7 @@ describe("GitHub Action (action.yml)", () => {
         "seed",
         "baseline",
         "require-baseline",
+        "incremental-context",
         "runner",
         "jobs",
         "audit",
@@ -47,9 +48,12 @@ describe("GitHub Action (action.yml)", () => {
     expect(joined).toContain("actions/cache");
     expect(joined).toContain("audit");
     expect(joined).toContain("guard");
+    expect(joined).toContain("--incremental");
+    expect(doc.inputs["incremental-context"]?.default).toBe("");
     expect(joined).toContain("tugtest-guard");
     // Secret seed must be passed via env, never interpolated directly into shell run scripts.
     const guardStep = doc.runs.steps.find((s) => s.env?.TUG_SEED !== undefined);
     expect(guardStep?.env?.TUG_SEED).toContain("inputs.seed");
+    expect(guardStep?.env?.TUG_PROMOTE).toContain("github.event.repository.default_branch");
   });
 });

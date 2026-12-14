@@ -1,7 +1,7 @@
 // Isolated temporary project copies for non-destructive probing and parallel breaking.
 // The working tree and its .git directory are never written to.
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -91,14 +91,19 @@ export function makeCopy(root: string, opts: { keep?: boolean } = {}): Copy {
   const dir = mkdtempSync(join(tmpdir(), "tug-copy-"));
   const copy = join(dir, "project");
   mkdirSync(copy, { recursive: true });
+  const directories = new Set<string>();
   for (const f of files) {
     const from = join(root, f);
     const to = join(copy, f);
     const st = lstatSync(from, { throwIfNoEntry: false });
     if (st === undefined || st.isDirectory()) continue;
-    mkdirSync(dirname(to), { recursive: true });
+    const dirName = dirname(to);
+    if (!directories.has(dirName)) {
+      mkdirSync(dirName, { recursive: true });
+      directories.add(dirName);
+    }
     if (st.isSymbolicLink()) symlinkSync(readlinkSync(from), to);
-    else cpSync(from, to);
+    else copyFileSync(from, to);
   }
   for (const d of moduleDirs(root)) {
     const from = join(root, d, "node_modules");
@@ -124,35 +129,27 @@ export function makeCopy(root: string, opts: { keep?: boolean } = {}): Copy {
   };
 }
 
-/** Runs async tasks with bounded worker concurrency, each worker owning an exclusive Copy root. */
-export async function runWithCopies<T>(
-  root: string,
-  primary: Copy,
-  maxWorkers: number,
-  tasks: T[],
-  fn: (task: T, copyRoot: string) => Promise<void>,
-): Promise<void> {
-  if (tasks.length === 0) return;
-  const workerCount = Math.max(1, Math.min(maxWorkers, tasks.length));
-  const extras: Copy[] = [];
-  const roots = [primary.root];
-  for (let i = 1; i < workerCount; i++) {
-    const c = makeCopy(root);
-    extras.push(c);
-    roots.push(c.root);
-  }
-  let next = 0;
-  try {
-    await Promise.all(
-      roots.map(async (copyRoot) => {
+/** Reuse exclusive worker directories across reach and break phases. The caller owns primary. */
+export function copyPool(root: string, primary: Copy, maxWorkers: number) {
+  const copies = [primary];
+  async function run<T>(tasks: T[], fn: (task: T, copyRoot: string) => Promise<void>) {
+    const count = Math.min(maxWorkers, tasks.length);
+    while (copies.length < count) copies.push(makeCopy(root));
+    let next = 0;
+    const done = await Promise.allSettled(
+      copies.slice(0, count).map(async (copy) => {
         while (next < tasks.length) {
-          const idx = next++;
-          const task = tasks[idx];
-          if (task !== undefined) await fn(task, copyRoot);
+          const task = tasks[next++];
+          if (task !== undefined) await fn(task, copy.root);
         }
       }),
     );
-  } finally {
-    for (const c of extras) c.remove();
+    for (const result of done) if (result.status === "rejected") throw result.reason;
   }
+  return {
+    run,
+    close: () => {
+      for (const copy of copies.slice(1)) copy.remove();
+    },
+  };
 }

@@ -14,7 +14,7 @@ import type {
   TestRef,
 } from "../core/types.ts";
 import { testFiles } from "../infra/test-discovery.ts";
-import { makeCopy, runWithCopies } from "../infra/worktree.ts";
+import { copyPool, makeCopy } from "../infra/worktree.ts";
 import { type Claim, parseTest } from "../ledger/schema.ts";
 import { readDisclosed } from "../ledger/state.ts";
 import { failed, failuresOf, judge } from "../runtime/judge.ts";
@@ -54,6 +54,7 @@ export async function verifyClaims(
   const jobs = Math.max(1, opts.jobs ?? 1);
   const copy = makeCopy(root, opts.keep ? { keep: true } : {});
   if (opts.keep) log(`copy: ${copy.root}`);
+  const workers = copyPool(root, copy, jobs);
   const scratch = mkdtempSync(join(tmpdir(), "tug-run-"));
   const hitsFile = join(scratch, "hits");
   const http = startHttpSink();
@@ -61,11 +62,11 @@ export async function verifyClaims(
   const disclosedAll = opts.includeDisclosed === false ? [] : readDisclosed(root);
   let testRuns = 0;
 
-  const runOn = (copyRoot: string, tests: TestRef[]) => {
+  const runOn = (copyRoot: string, tests: TestRef[], sink = hitsFile) => {
     testRuns++;
     return runTests(copyRoot, tests, {
       timeoutMs: opts.timeoutMs,
-      env: { TUG_PROBE: hitsFile, CT_PROBE: hitsFile },
+      env: { TUG_PROBE: sink, CT_PROBE: sink },
       scratch,
       runner: opts.runner ?? "auto",
     });
@@ -112,14 +113,13 @@ export async function verifyClaims(
       for (const [f, t] of original) writeOn(copyRoot, f, t);
     };
 
-    const probed = buildProbedFiles(original, resolved, results, target);
-
     // 1. Reach.
     const baseline = new Map<string, number>();
     const reached = new Map<number, Set<"file" | "http">>();
 
     const autoClaims = claims.filter((c) => resolved.has(c.id) && c.tests.length === 0);
     if (autoClaims.length > 0) {
+      const probed = buildProbedFiles(original, resolved, results, target);
       const discoveredFiles = testFiles(copy.root);
       if (discoveredFiles.length === 0) {
         for (const c of autoClaims) {
@@ -171,45 +171,70 @@ export async function verifyClaims(
       }
     }
 
+    // Only identical ordered selections share reach. Each group gets private sinks,
+    // so even delayed browser events cannot be attributed to another selection.
+    const groups = new Map<string, Claim[]>();
     for (const c of claims) {
-      const rs = resolved.get(c.id);
-      if (rs === undefined || c.tests.length === 0) continue;
-      effectiveTests.set(c.id, c.tests);
-      const res = results.get(c.id) as ClaimResult;
-      for (const [f, t] of probed) writeOn(copy.root, f, t);
-      clearHits(hitsFile);
-      http.hits.clear();
-      const r = await runOn(copy.root, c.tests);
-      await Bun.sleep(100);
-      restoreOn(copy.root);
-      if (r.cases.length === 0 && r.unloaded.length === 0 && !r.killed) {
-        res.reason = `no matching test ran: ${res.tests.join(", ")}`;
-        resolved.delete(c.id);
-        log(`reach  ${c.id}  undetermined`);
-        continue;
-      }
-      if (failed(r)) {
-        const clean = await runOn(copy.root, c.tests);
-        if (failed(clean)) {
-          res.reason = "tests fail even without any break";
-          res.failing = failuresOf(clean);
-        } else res.reason = "tests fail with probe inserted (tug bug)";
-        resolved.delete(c.id);
-        log(`reach  ${c.id}  undetermined`);
-        continue;
-      }
-      baseline.set(c.id, r.ms);
-      const file = readHits(hitsFile);
-      for (const x of rs) {
-        const via = new Set<"file" | "http">();
-        if (file.has(x.probe)) via.add("file");
-        if (http.hits.has(x.probe)) via.add("http");
-        reached.set(x.probe, via);
-      }
-      log(
-        `reach  ${c.id}  ${rs.map((x) => (reached.get(x.probe)?.size ? "reached" : "unreached")).join(" ")}`,
-      );
+      if (!resolved.has(c.id) || !c.tests.length) continue;
+      const key = JSON.stringify(c.tests.map((t) => t.raw));
+      const group = groups.get(key) ?? [];
+      group.push(c);
+      groups.set(key, group);
     }
+    let serial = 0;
+    await workers.run([...groups.values()], async (group, dir) => {
+      const first = group[0];
+      if (!first) return;
+      const files = new Map<string, string>();
+      const local = new Map<string, ResolvedSeam[]>();
+      for (const c of group) {
+        const rs = resolved.get(c.id) ?? [];
+        local.set(c.id, rs);
+        for (const x of rs) files.set(x.seam.file, original.get(x.seam.file) as string);
+      }
+      const sink = join(scratch, `group-${serial++}`);
+      const server = startHttpSink();
+      try {
+        const patches = buildProbedFiles(files, local, results, { file: sink, url: server.url });
+        for (const c of group) if (!local.has(c.id)) resolved.delete(c.id);
+        if (!local.size) return;
+        for (const [f, t] of patches) writeOn(dir, f, t);
+        const r = await runOn(dir, first.tests, sink);
+        for (const [f, t] of files) writeOn(dir, f, t);
+        let hits = readHits(sink);
+        if (!failed(r) && [...local.values()].some((rs) => rs.some((x) => !hits.has(x.probe)))) {
+          await Bun.sleep(100);
+          hits = readHits(sink);
+        }
+        const clean = failed(r) ? await runOn(dir, first.tests, sink) : undefined;
+        for (const [id, rs] of local) {
+          const res = results.get(id) as ClaimResult;
+          if (clean) {
+            if (failed(clean)) {
+              res.reason = "tests fail even without any break";
+              res.failing = failuresOf(clean);
+            } else res.reason = "tests fail with probe inserted (tug bug)";
+          } else if (!r.cases.length) res.reason = `no matching test ran: ${res.tests.join(", ")}`;
+          if (res.reason !== undefined) {
+            resolved.delete(id);
+            log(`reach  ${id}  undetermined`);
+            continue;
+          }
+          baseline.set(id, r.ms);
+          for (const x of rs) {
+            const via = new Set<"file" | "http">();
+            if (hits.has(x.probe)) via.add("file");
+            if (server.hits.has(x.probe)) via.add("http");
+            reached.set(x.probe, via);
+          }
+          log(
+            `reach  ${id}  ${rs.map((x) => (reached.get(x.probe)?.size ? "reached" : "unreached")).join(" ")}`,
+          );
+        }
+      } finally {
+        server.stop();
+      }
+    });
 
     // 2. Plan & 3. Execute breaks in parallel across isolated copies.
     const jobsToRun = planBreakJobs({
@@ -224,7 +249,7 @@ export async function verifyClaims(
       ...(opts.extraBreaks ? { extraBreaks: opts.extraBreaks } : {}),
     });
 
-    await runWithCopies(root, copy, jobs, jobsToRun, async (job, copyRoot) => {
+    await workers.run(jobsToRun, async (job, copyRoot) => {
       writeOn(copyRoot, job.resolved.seam.file, job.outText);
       const j = await judge(() => runOn(copyRoot, job.tests), job.baseMs);
       job.br.outcome = j.outcome;
@@ -264,6 +289,7 @@ export async function verifyClaims(
       claims: claims.map((c) => results.get(c.id) as ClaimResult),
     };
   } finally {
+    workers.close();
     http.stop();
     rmSync(scratch, { recursive: true, force: true });
     copy.remove();

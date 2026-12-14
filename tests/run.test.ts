@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync } from "node:fs";
+import { chmodSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseTest } from "../src/ledger/schema.ts";
 import { detectRunnerForFile } from "../src/runtime/detect.ts";
@@ -121,6 +121,7 @@ describe("d", () => {
     const r = await runTests(root, [parseTest("tests/a.test.ts > d > one")], opts);
     expect(r.cases.map((c) => c.path.join(" > "))).toEqual(["d > one"]);
     expect(r.cases[0]?.status).toBe("pass");
+    expect(readdirSync(opts.scratch).filter((f) => f.startsWith("report-"))).toEqual([]);
   });
 
   test("a describe's name selects every test under it", async () => {

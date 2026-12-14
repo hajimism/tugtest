@@ -14,6 +14,8 @@ export type GuardClaim = {
   state: ClaimState;
   /** True when this run took the claim from the baseline instead of proving it. */
   carried: boolean;
+  verifiedAt?: string;
+  inputs?: string;
   /** What the claim was proved against: its ledger entry, each seam's symbol, each test file. */
   entry: string;
   joins: string[];
@@ -50,6 +52,7 @@ export type GuardReport = {
   ledgerChanged: string[];
   changes: Change[];
   disclosed: Disclosed[];
+  reuse: { verified: number; reused: number; oldest?: string; reasons: Record<string, number> };
   testRuns: number;
   ms: number;
   result: GuardFile;

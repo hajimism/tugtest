@@ -150,3 +150,17 @@ test("a parent test incompatible with fixed code does not establish a gain", () 
     ok: false,
   });
 });
+
+test("captured history is fresh by default and reusable only by explicit incremental opt-in", () => {
+  const root = fixture(null);
+  expect(capture(root, "--write").code).toBe(0);
+  const args = ["guard", "--incremental", "hermetic-bun", "--json"];
+  expect(ct(root, ...args, "--out", ".tug/baseline.json").code).toBe(0);
+  expect(JSON.parse(ct(root, ...args).out).testRuns).toBe(0);
+  expect(JSON.parse(ct(root, "guard", "--json").out).testRuns).toBe(3);
+  write(root, { [tests]: suite(101) });
+  const fast = ct(root, ...args),
+    full = ct(root, ...args, "--all");
+  expect(fast.code).toBe(1);
+  expect(JSON.parse(fast.out).changes).toEqual(JSON.parse(full.out).changes);
+});

@@ -10,11 +10,22 @@ export function formatGuard(r: GuardReport): string {
   } else {
     lines.push(
       r.baseline === null
-        ? "No baseline found. This run becomes the next baseline."
+        ? "No baseline found. Save a successful result to establish a baseline."
         : `Confidence delta (baseline: ${r.baseline}${r.base ? `, ledger base: ${r.base}` : ""})`,
       "",
     );
   }
+  const { verified, reused, oldest, reasons } = r.reuse;
+  lines.push(
+    `${verified} checked now · ${reused} reused · ${r.testRuns} test run(s)${oldest ? ` · oldest reused ${oldest}` : ""}`,
+  );
+  if (Object.keys(reasons).length)
+    lines.push(
+      Object.entries(reasons)
+        .map(([k, n]) => `${k} ${n}`)
+        .join(" · "),
+      "",
+    );
   const w = Math.max(0, ...r.changes.map((c) => width(c.id))) + 2;
   const sign = {
     regressed: "-",
