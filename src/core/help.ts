@@ -149,7 +149,7 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
       {
         flag: "--incremental <context>",
         description:
-          "Reuse held results for static Bun suites for up to 24h. Change the key when external inputs change.",
+          "Extend 24h reuse to captured defects in static Bun suites. Change the key when external inputs change.",
       },
       { flag: "--all", description: "Re-prove all claims instead of carrying unchanged ones" },
       {

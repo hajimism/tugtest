@@ -29,8 +29,10 @@ const TIMEOUT = /timed? ?out|timeout\b.*exceeded|exceeded.*timeout/i;
 const ASSERTION = /^(?:Error:\s*)?(?:AssertionError\b|expect\s*\()/;
 
 export function failureKind(type: string, message: string): FailureKind {
-  if (type === "TimeoutError" || TIMEOUT.test(message)) return "timeout";
-  if (type === "AssertionError" || ASSERTION.test(message)) return "assertion";
+  if (type === "TimeoutError") return "timeout";
+  if (type === "AssertionError") return "assertion";
+  if (TIMEOUT.test(message)) return "timeout";
+  if (ASSERTION.test(message)) return "assertion";
   return "exception";
 }
 

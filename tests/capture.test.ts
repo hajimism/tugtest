@@ -164,3 +164,15 @@ test("captured history is fresh by default and reusable only by explicit increme
   expect(fast.code).toBe(1);
   expect(JSON.parse(fast.out).changes).toEqual(JSON.parse(full.out).changes);
 });
+
+test("a moved function still replays but reformatting the saved edit needs review", () => {
+  const root = fixture();
+  expect(capture(root, "--write").code).toBe(0);
+  write(root, { [source]: `// heading\n\n${code}` });
+  expect(ct(root, "guard").code).toBe(0);
+  write(root, { [source]: code.replace("amount >= 100", "amount>=100") });
+  expect(Bun.spawnSync(["bun", "test"], { cwd: root }).exitCode).toBe(0);
+  const guard = ct(root, "guard", "--json");
+  expect(guard.code).toBe(1);
+  expect(JSON.parse(guard.out).changes[0].reasons[0]).toContain("cannot replay");
+});

@@ -141,10 +141,13 @@ tug prove signup/validation#clear-on-fix
 
 ### Layer 3 — CI Ratchet with Holdout Breaks (`tug guard` & GitHub Action)
 
-Drop-in GitHub Action (`action.yml` at the root of `hajimism/tugtest`):
+Bootstrap on a default-branch push with `require-baseline: false` before enabling the setting below. Audit-only projects can set `guard: false`. The Action blocks loss of the last ledger when the base shows a ledger, a baseline exists or a baseline is required. Fetch the base and install project dependencies before running the Action.
 
 ```yaml
 # .github/workflows/tugtest.yml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
 - uses: hajimism/tugtest@main
   with:
     seed: ${{ secrets.TUG_SEED }}
@@ -169,12 +172,14 @@ TUG_SEED="$CI_TUG_SEED" tug guard \
 
 #### Scaling guard
 
-Identical explicit test selections share a reach run. Each break still gets its own verification. For deterministic Bun suites with explicit tests and local static imports, opt in with `tug guard --incremental linux-bun-v1` or the Action input `incremental-context: linux-bun-v1`.
+Identical explicit test selections share a reach run. Each break still gets its own verification. For ordinary claims, guard reuses eligible results by default. For saved defects, opt in only for deterministic Bun suites with explicit tests and local static imports using `tug guard --incremental linux-bun-v1` or the Action input `incremental-context: linux-bun-v1`.
 
-- Keep the context stable across commits and change it when external inputs such as the CI image or environment change. Static analysis cannot establish determinism. Leave reuse off for suites that depend on clocks, randomness, services or untracked fixtures.
+- Keep the context stable across commits and change it when external inputs such as the CI image or environment change. Static analysis cannot establish determinism. Use `tug guard --all` for suites that depend on clocks, randomness, services or untracked fixtures.
 - Only matching `held` evidence under 24 hours old qualifies. Reuse preserves its original timestamp. Changes to claims, test files, transitive imports, tracked configuration, runtime, timeout or seed trigger fresh checks. Unsupported dependencies such as dynamic imports and third-party packages also trigger fresh checks.
 - Start with `tug guard --all --incremental linux-bun-v1`. Promote a successful trusted main-branch `.tug/guard.json` to `.tug/baseline.json`. Restore it on PRs and add `--require-baseline`. Run the full command periodically. The Action promotes results on successful guard runs on default-branch pushes.
 - In `--json`, inspect `reuse.verified`, `reuse.reused`, `reuse.reasons` and the oldest known reused verification time (`reuse.oldest`). See the [scale experiment](acceptance/scale.md).
+
+The [practical evaluation](acceptance/practical.md) covers automatic selection on real fixes and the cost of maintaining text anchors after formatting.
 
 ### Layer 4 — Counterfactual Human Intent Loop (`tug ask`, `tug decide`)
 

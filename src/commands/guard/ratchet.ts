@@ -119,6 +119,10 @@ export function computeChanges(params: {
       const mismatch = captureProblem(c);
       const edit = now.result.joins.flatMap((j) => j.breaks).find((b) => b.from === "ledger");
       if (mismatch || edit?.outcome !== "detected") {
+        const label =
+          edit?.outcome === "survived" && !mismatch
+            ? "historical regression"
+            : "cannot replay or confirm historical defect";
         const reason =
           mismatch?.message ?? edit?.note ?? now.result.reason ?? edit?.outcome ?? now.state;
         changes.push({
@@ -126,7 +130,7 @@ export function computeChanges(params: {
           change: "regressed",
           ...(was ? { from: was.state } : {}),
           to: now.state,
-          reasons: [`historical regression ${c.source ?? c.id} · ${c.text ?? c.id} · ${reason}`],
+          reasons: [`${label} ${c.source ?? c.id} · ${c.text ?? c.id} · ${reason}`],
         });
         continue;
       }

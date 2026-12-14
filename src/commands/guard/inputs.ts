@@ -1,4 +1,4 @@
-// Conservative, opt-in fingerprints for hermetic Bun tests with local static imports.
+// Conservative fingerprints for hermetic Bun tests with local static imports.
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix } from "node:path";
 import { isNode, scriptAt, walk } from "../../ast/script.ts";
@@ -10,12 +10,13 @@ import type { GuardClaim } from "./ratchet.ts";
 
 const AGE = 24 * 60 * 60 * 1000;
 const AMBIENT =
-  /\b(?:Bun|process|require|eval|fetch|globalThis|WebSocket|Worker|Deno|XMLHttpRequest|Function)\b/;
+  /\b(?:Bun|Date|performance|crypto|Temporal|process|require|eval|fetch|globalThis|WebSocket|Worker|Deno|XMLHttpRequest|Function)\b/;
+const RANDOM = /\brandom\b/;
 const SOURCE = /\.(?:[cm]?[jt]s)$/;
 const CONFIG =
   /(?:^|\/)(?:package\.json|bunfig\.toml|(?:ts|js)config[^/]*\.json|bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|\.env[^/]*)$/;
 
-type Inputs = { context: string; runner: RunnerOption; timeoutMs: number; seed?: string };
+type Inputs = { context: string | null; runner: RunnerOption; timeoutMs: number; seed?: string };
 type Module = { digest: string; deps: string[]; bunTest: boolean };
 
 export function inputGraph(root: string, options: Inputs) {
@@ -53,7 +54,7 @@ export function inputGraph(root: string, options: Inputs) {
     memo.set(file, undefined);
     if (!SOURCE.test(file)) return;
     const text = read(file);
-    if (text === undefined) return;
+    if (text === undefined || RANDOM.test(text)) return;
     const parsed = scriptAt(file, text, { start: 0, end: text.length });
     if (parsed.error) return;
     let safe = true;
@@ -107,7 +108,7 @@ export function inputGraph(root: string, options: Inputs) {
       return;
     if (
       claim.seams.some((s) =>
-        s.breaks.some((b) => AMBIENT.test(b) || /\b(?:import|export)\b/.test(b)),
+        s.breaks.some((b) => AMBIENT.test(b) || RANDOM.test(b) || /\b(?:import|export)\b/.test(b)),
       )
     )
       return;

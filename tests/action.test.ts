@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { project } from "./helpers.ts";
 
 const ACTION_PATH = join(import.meta.dir, "../action.yml");
 
@@ -56,4 +57,32 @@ describe("GitHub Action (action.yml)", () => {
     expect(guardStep?.env?.TUG_SEED).toContain("inputs.seed");
     expect(guardStep?.env?.TUG_PROMOTE).toContain("github.event.repository.default_branch");
   });
+});
+
+test("action distinguishes audit-only onboarding from losing the last ledger", () => {
+  const doc = Bun.YAML.parse(readFileSync(ACTION_PATH, "utf8")) as {
+    runs: { steps: { id: string; run: string }[] };
+  };
+  const script = doc.runs.steps.find((s) => s.id === "guard")?.run ?? "";
+  function execute(root: string, required = false) {
+    const args: Record<string, string> = {
+      "steps.ref.outputs.base": "HEAD",
+      "inputs.require-baseline": String(required),
+      "inputs.baseline": ".tug/baseline.json",
+      "github.action_path": join(import.meta.dir, ".."),
+      "inputs.runner": "auto",
+      "inputs.jobs": "1",
+    };
+    const bash = script.replace(/\$\{\{ (.*?) \}\}/g, (_, k) => args[k] ?? "");
+    return Bun.spawnSync(["bash", "-eo", "pipefail", "-c", bash], {
+      cwd: root,
+      env: { ...process.env, GITHUB_OUTPUT: join(root, "outputs"), TUG_BASE: "HEAD" },
+    }).exitCode;
+  }
+  const empty = project({ "README.md": "hello" }, { commit: true });
+  expect(execute(empty)).toBe(0);
+  const deleted = project({ "tug/app.yaml": "area: app" }, { commit: true });
+  rmSync(join(deleted, "tug/app.yaml"));
+  expect(execute(deleted)).not.toBe(0);
+  expect(execute(empty, true)).not.toBe(0);
 });

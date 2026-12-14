@@ -8,7 +8,6 @@ import { sha256 } from "../../core/hash.ts";
 import type { RunnerOption, Span } from "../../core/types.ts";
 import { verifyClaims } from "../../engine/verify.ts";
 import { gitTry } from "../../infra/git.ts";
-import { SOURCE_FILE_PATTERN } from "../../infra/test-discovery.ts";
 import { isCaptured } from "../../ledger/captured.ts";
 import { ledgerAt } from "../../ledger/git-ledger.ts";
 import { type Claim, LEDGER_DIRS, loadLedger, type Seam } from "../../ledger/schema.ts";
@@ -95,11 +94,29 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export async function guard(root: string, opts: GuardOptions): Promise<GuardReport> {
   const t0 = performance.now();
   const ledger = await loadLedger(root);
+  const invalid = ledger.problems.find((p) => p.level === "error");
+  if (invalid) throw new Error(`${invalid.code} ${invalid.ledger}: ${invalid.message}`);
   const text = readFile(root, opts.baseline);
   let baseline: GuardFile | undefined;
   if (text !== undefined) {
     const parsed = JSON.parse(text) as Partial<GuardFile>;
-    if (parsed.version !== 1 || typeof parsed.claims !== "object" || parsed.claims === null)
+    if (
+      parsed?.version !== 1 ||
+      typeof parsed.claims !== "object" ||
+      !parsed.claims ||
+      Array.isArray(parsed.claims) ||
+      typeof parsed.seeded !== "boolean" ||
+      !Number.isFinite(Date.parse(parsed.at ?? "")) ||
+      Object.entries(parsed.claims).some(
+        ([id, b]) =>
+          b?.result?.id !== id ||
+          b.result.state !== b.state ||
+          !Array.isArray(b.result.joins) ||
+          !Array.isArray(b.joins) ||
+          typeof b.entry !== "string" ||
+          !b.tests,
+      )
+    )
       throw new Error(`invalid baseline file: ${opts.baseline}`);
     baseline = parsed as GuardFile;
   }
@@ -107,67 +124,40 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
   const baselineMissing = baseline === undefined && Boolean(opts.requireBaseline);
   const before = baseline?.claims ?? {};
 
-  let diffFiles: Set<string> = new Set();
   const ledgerChanged: string[] = [];
   if (opts.base !== undefined) {
-    const diffRes = gitTry(root, ["diff", "--name-only", opts.base]);
-    if (diffRes.ok) {
-      diffFiles = new Set(diffRes.out.split("\n").filter(Boolean));
-      for (const f of diffFiles) {
-        if (LEDGER_DIRS.some((d) => f.startsWith(`${d}/`))) ledgerChanged.push(f);
-      }
-    }
+    const diff = gitTry(root, ["diff", "--relative", "--name-only", "-z", opts.base, "--"]);
+    if (!diff.ok) throw new Error(`--base ${opts.base}: commit not found`);
+    for (const f of diff.out.split("\0"))
+      if (LEDGER_DIRS.some((d) => f.startsWith(`${d}/`))) ledgerChanged.push(f);
   }
-  const hasSharedSourceDiff = [...diffFiles].some(
-    (f) => SOURCE_FILE_PATTERN.test(f) && !LEDGER_DIRS.some((d) => f.startsWith(`${d}/`)),
-  );
 
   const prints = new Map(ledger.claims.map((c) => [c.id, fingerprint(root, c)]));
-  const graph = opts.incremental
-    ? inputGraph(root, {
-        context: opts.incremental,
-        timeoutMs: opts.timeoutMs,
-        runner: opts.runner ?? "auto",
-        ...(opts.seed ? { seed: opts.seed } : {}),
-      })
-    : undefined;
+  const graph = inputGraph(root, {
+    context: opts.incremental ?? null,
+    timeoutMs: opts.timeoutMs,
+    runner: opts.runner ?? "auto",
+    ...(opts.seed ? { seed: opts.seed } : {}),
+  });
   const keys = new Map<string, string>();
   const reasons: Record<string, number> = {};
   const now = Date.now();
   const decide = (c: Claim) => {
     const b = before[c.id],
       p = prints.get(c.id);
-    const key = graph?.(c);
+    const key = graph(c);
     if (key) keys.set(c.id, key);
     if (opts.all) return "forced";
     if (!b) return "new";
     if (b.entry !== p?.entry || !same(b.joins, p?.joins) || !same(b.tests, p?.tests))
       return "claim";
-    if (graph) return reuseReason(b, key, now);
-    if (isCaptured(c.id)) return "historical";
-    if (b.inputs) return "mode";
-    if (hasSharedSourceDiff) {
-      if (c.seams.some((s) => diffFiles.has(s.file))) return "diff";
-      for (const tf of c.tests.map((t) => t.file)) {
-        if (diffFiles.has(tf)) return "diff";
-        const tfText = readFile(root, tf);
-        if (tfText) {
-          for (const df of diffFiles) {
-            const stem = df
-              .split("/")
-              .pop()
-              ?.replace(/\.[cm]?[jt]sx?$/, "");
-            if (stem && tfText.includes(stem)) return "diff";
-          }
-        }
-      }
-    }
-    return "legacy";
+    if (!opts.incremental && isCaptured(c.id)) return "historical";
+    return reuseReason(b, key, now);
   };
   const redo = ledger.claims.filter((c) => {
     const why = decide(c);
     reasons[why] = (reasons[why] ?? 0) + 1;
-    return why !== "matched" && why !== "legacy";
+    return why !== "matched";
   });
 
   const index = indexBaseline(before);

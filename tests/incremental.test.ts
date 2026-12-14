@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ct, project, write } from "./helpers.ts";
+import { ct, git, project, write } from "./helpers.ts";
 
 setDefaultTimeout(30000);
 const testCode = `import {test,expect} from "bun:test";
@@ -144,4 +144,70 @@ test("ambiguous extensionless dependencies force fresh checks", () => {
   expect(run(root, ...mode).testRuns).toBe(0);
   write(root, { "tests/helper.tsx": "export const n=0;" });
   expect(run(root, ...mode).reuse.reasons.untracked).toBe(2);
+});
+
+test("default guard catches a helper-only regression with and without a base", () => {
+  const root = setup();
+  write(root, {
+    "tests/app.test.ts": testCode
+      .replace("import {n}", "import {n,check}")
+      .replace("expect(a(n)).toBe(1)", "check(a(n))"),
+    "tests/helper.ts": 'export {n,check} from "./nested.ts";',
+    "tests/nested.ts":
+      'import {expect} from "bun:test"; export const n=1;export function check(x:number){expect(x).toBe(1);}',
+  });
+  git(root, "add", ".");
+  git(
+    root,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "helper",
+  );
+  expect(run(root, "--out", ".tug/baseline.json").ok).toBe(true);
+  write(root, {
+    "tests/nested.ts":
+      'import {expect} from "bun:test"; export const n=1;export function check(x:number){expect(x).toBeGreaterThanOrEqual(0);}',
+  });
+  expect(Bun.spawnSync(["bun", "test"], { cwd: root }).exitCode).toBe(0);
+  const full = run(root, "--all");
+  expect(full.ok).toBe(false);
+  expect(run(root, "--base", "HEAD").changes[0]).toEqual(full.changes[0]);
+  expect(run(root).changes[0]).toEqual(full.changes[0]);
+});
+
+test("default guard rechecks on a seed change", () => {
+  const root = setup();
+  run(root, "--out", ".tug/baseline.json");
+  const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli.ts"), "guard", "--json"], {
+    cwd: root,
+    env: { ...process.env, TUG_SEED: "test-new" },
+  });
+  expect(JSON.parse(r.stdout.toString()).testRuns).toBeGreaterThan(0);
+});
+
+test("guard rejects a malformed required baseline", () => {
+  const root = setup();
+  write(root, { ".tug/baseline.json": '{"version":1,"claims":[]}' });
+  expect(ct(root, "guard", "--require-baseline").code).not.toBe(0);
+});
+
+test("guard cannot treat a broken ledger as an empty first run", () => {
+  const root = setup();
+  write(root, { "tug/app.yaml": "area: [" });
+  expect(ct(root, "guard").code).not.toBe(0);
+});
+
+test("ordinary evidence with a visible clock or random input is refreshed", () => {
+  const root = setup();
+  for (const expression of ["Date.now()", "Math.random()"]) {
+    write(root, { "tests/nested.ts": `export const n=${expression} >= 0 ? 1 : 0;` });
+    expect(run(root, "--out", ".tug/baseline.json").ok).toBe(true);
+    expect(run(root).reuse.reused).toBe(0);
+  }
 });

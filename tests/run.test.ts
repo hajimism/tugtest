@@ -347,3 +347,9 @@ test("a source excerpt in a stack trace is not assertion evidence", () => {
   );
   expect(failureKind("Error", "Oops\n  expect(value.x).toBe(1)")).toBe("exception");
 });
+
+test("an expected string containing timed out does not make an assertion a runner timeout", () => {
+  expect(
+    failureKind("AssertionError", 'expect(received).toBe(expected)\nExpected: "timed out"'),
+  ).toBe("assertion");
+});

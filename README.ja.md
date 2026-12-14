@@ -141,10 +141,13 @@ tug prove signup/validation#clear-on-fix
 
 ### Layer 3 — 非公開ホールドアウト付き CI ラチェット（`tug guard` / GitHub Action）
 
-GitHub Actions なら `action.yml` を使って 1 ステップで導入できます：
+初回はデフォルトブランチへの push で `require-baseline: false` とし、基準を保存してから以下の設定にします。台帳を使わない静的監査だけのプロジェクトは `guard: false` を指定できます。最後の台帳を削除すると、比較元の履歴か基準ファイルがある場合、または基準が必須の場合に Action が停止します。比較元を取得し、プロジェクトの依存関係も実行前にインストールしてください。
 
 ```yaml
 # .github/workflows/tugtest.yml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
 - uses: hajimism/tugtest@main
   with:
     seed: ${{ secrets.TUG_SEED }}
@@ -168,12 +171,14 @@ TUG_SEED="$CI_TUG_SEED" tug guard \
 
 #### CI の実行時間を抑える
 
-明示したテストの組み合わせと名前指定が同じなら、到達確認をまとめて実行します。壊し方ごとの検証は独立しています。テストを明示し、ローカルの静的 import だけで結果が決まる Bun プロジェクトでは、`tug guard --incremental linux-bun-v1` または Action の `incremental-context: linux-bun-v1` で再利用を有効にできます。
+明示したテストの組み合わせと名前指定が同じなら、到達確認をまとめて実行します。壊し方ごとの検証は独立しています。通常の主張は既定で条件に合う結果を再利用します。保存した回帰については、テストを明示し、ローカルの静的 import だけで結果が決まる Bun プロジェクトでは、`tug guard --incremental linux-bun-v1` または Action の `incremental-context: linux-bun-v1` で再利用を有効にできます。
 
-- キーはコミットをまたいで維持し、CI イメージや環境変数など外部の条件が変わったら更新してください。静的解析だけでは結果の再現性を保証できません。時刻、乱数、外部サービス、追跡できないデータに依存する場合は有効にしないでください。
+- キーはコミットをまたいで維持し、CI イメージや環境変数など外部の条件が変わったら更新してください。静的解析だけでは結果の再現性を保証できません。時刻、乱数、外部サービス、追跡できないデータに依存する場合は `tug guard --all` で毎回検証してください。
 - 検証から24時間未満で条件の一致する `held` だけが対象です。再利用しても期限は延びません。主張、テスト、間接的な依存ファイル、追跡対象の設定、ランタイム、タイムアウト、シードの変更時や、動的 import、外部パッケージなどの依存を追えない場合は再検証します。
 - 初回と定期検証には `tug guard --all --incremental linux-bun-v1` を使います。信頼できるメインブランチで成功した `.tug/guard.json` を `.tug/baseline.json` として保存し、PR で復元して `--require-baseline` を付けます。Action はデフォルトブランチへの push で guard が成功した場合に基準を更新します。
 - `--json` の `reuse.verified` と `reuse.reused` は再検証件数と再利用件数、`reuse.reasons` は理由別の件数、`reuse.oldest` は再利用した中で判明している最古の検証日時です。[規模別の計測結果](acceptance/scale.md)も参照してください。
+
+[実用性の検証記録](acceptance/practical.md)には、実際の修正での自動選択率と、整形によって再現できなくなる例を記載しています。
 
 ### Layer 4 — 反事実質問による人間意図ループ（`tug ask` / `tug decide`）
 
