@@ -193,4 +193,32 @@ claims:
     expect(seam.in).toBe("src/math.ts#clamp");
     expect(seam.file).toBe("src/math.ts");
   });
+
+  test("tug decide --json satisfies DecisionWrite v1 contract", () => {
+    const r = ct(
+      root,
+      "decide",
+      "math/clamp#lower-bound",
+      "spec",
+      "--quote",
+      "Clamping below min is required by contract",
+      "--json",
+    );
+    expect(r.code).toBe(0);
+    const body = parseJson(r.out);
+    expect(body.version).toBe(1);
+    expect(body.file).toBe("tug/decisions.jsonl");
+    const rec = body.record as JsonObject;
+    expect(rec.claim).toBe("math/clamp#lower-bound");
+    expect(rec.answer).toBe("spec");
+    expect(rec.via).toBe("agent");
+  });
+
+  test("--quiet suppresses progress logs on stderr while preserving --json stdout", () => {
+    const r = ct(root, "prove", "--json", "--quiet");
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    const body = parseJson(r.out);
+    expect(body.version).toBe(1);
+  });
 });

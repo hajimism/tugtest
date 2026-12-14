@@ -131,7 +131,27 @@ tug ask --format chat
 tug decide app/save#logs ignore --by alice --quote "Best-effort telemetry; acceptable if dropped."
 ```
 
-Decisions are appended to `tug/decisions.jsonl` (enforced append-only by `tug check` Rule 7 `E107`). Every `tug` command supports `--json` so coding agents (Claude Code, Cursor, etc.) can invoke the CLI directly without an MCP wrapper.
+Decisions are appended to `tug/decisions.jsonl` (enforced append-only by `tug check` Rule 7 `E107`).
+
+### Agent-Native CLI (AgentDX)
+
+`tug` is designed for both humans and coding agents (Claude Code, Cursor, Codex, etc.) with zero MCP overhead:
+
+```bash
+# Discover every command, flag, workflow step, and exit code in one call
+tug help --json
+tug find --help
+
+# Suppress stderr progress logs to keep agent context clean
+tug find --diff main --json --quiet
+
+# Generate ready-to-use onboarding docs or an Agent Skill for any repository
+tug guide                                             # AGENTS.md / CLAUDE.md snippet
+tug guide --format skill > .claude/skills/tugtest/SKILL.md
+```
+
+- **Strict stdout/stderr separation**: `--json` always prints pure `version: 1` JSON on stdout — including structured error envelopes (`{ version: 1, ok: false, error: { code, command, message, hint } }`) when arguments fail — while progress stays on stderr.
+- **Deterministic exit codes**: `0` passed/held, `1` findings/unheld/regression, `2` usage/invalid arguments (with `Did you mean` suggestions).
 
 ---
 
@@ -141,11 +161,13 @@ Decisions are appended to `tug/decisions.jsonl` (enforced append-only by `tug ch
 | :--- | :--- |
 | `tug audit [--diff <ref>] [--strict] [--json]` | `<1s` static test-integrity & PR anti-tampering gate |
 | `tug find <file#symbol> \| --diff <ref> \| --hotspots [flags]` | Zero-config seam discovery, reach map, break scan, and `--propose` ledger drafting |
-| `tug prove [claim...] [--runner auto\|bun\|vitest\|jest\|playwright] [--jobs N] [--json]` | Reach + break + 2-run confirmation for ledger claims (`.tug/results.json`) |
-| `tug guard [--base <ref>] [--baseline <file>] [--require-baseline] [--runner ...] [--comment <file>]` | CI ratchet + `TUG_SEED` holdout breaks + `.tug/disclosed.json` |
+| `tug prove [claim...] [--runner auto\|bun\|vitest\|jest\|playwright] [--jobs N] [-q] [--json]` | Reach + break + 2-run confirmation for ledger claims (`.tug/results.json`) |
+| `tug guard [--base <ref>] [--baseline <file>] [--require-baseline] [--runner ...] [--comment <file>] [-q] [--json]` | CI ratchet + `TUG_SEED` holdout breaks + `.tug/disclosed.json` |
 | `tug check [--base <ref>] [--json]` | Ledger rules 1–4, 6, 7 (sources, seams, `order:`, fake contracts, retirements, append-only decisions) |
 | `tug ask [--format chat\|json] [--json] [--limit N]` | Counterfactual questions for unconfirmed / surviving claims |
-| `tug decide <id> <spec\|bug\|ignore\|rewrite\|unsure> --quote "<words>"` | Record human intent in append-only `tug/decisions.jsonl` |
+| `tug decide <id> <spec\|bug\|ignore\|rewrite\|unsure> --quote "<words>" [--json]` | Record human intent in append-only `tug/decisions.jsonl` |
+| `tug guide [--format agents\|skill\|json] [--json]` | Print ready-to-paste `AGENTS.md`, `SKILL.md`, or JSON onboarding guide |
+| `tug help [<command>] [--json]` | Show subcommand help or full machine-readable CLI schema v1 |
 
 ---
 
@@ -174,7 +196,7 @@ mise exec -- adrs doctor
 ### Verified empirically and by automated tests
 - `tug audit` catches zero-assertion, weak-only, tautology, empty-catch, skipped tests, self-mocks, and PR diff tampering (deleted/skipped tests, assertion weakening, ledger weakening) in milliseconds without executing tests.
 - Dual file-sink + HTTP-sink probes track reach across same-process tests, spawned CLI subprocesses, template-string browser scripts, and mocked-`fetch` environments (file sink bypasses `fetch` when available).
-- Multi-runner execution in `src/run.ts` (`--runner auto|bun|vitest|jest|playwright`) detects per-file runner and nearest subpackage `package.json` `cwd` in mixed monorepos, parses JUnit XML (Bun, Vitest, Playwright) and Jest `--json` output, and runs each runner group end-to-end.
+- Multi-runner execution in `src/runtime/` (`--runner auto|bun|vitest|jest|playwright`) detects per-file runner and nearest subpackage `package.json` `cwd` in mixed monorepos, parses JUnit XML (Bun, Vitest, Playwright) and Jest `--json` output, and runs each runner group end-to-end.
 - `tug find` and `tug prove` detect silent seam survivals across calls, dataflow assignments, branch conditions, object properties, returns, JSX props, and call ordering (`order:`), with parallel isolated copies (`--jobs N`), `--tests` scoping, and `--propose` / `--propose-out` thin ledger drafting validated by `tug check`.
 - `tug guard` enforces per-claim regression ratchets (including closing the `held -> undetermined` loophole), deterministic `TUG_SEED` holdout breaks, `--require-baseline` fail-closed mode, and local reproduction of disclosed breaks via `.tug/disclosed.json`.
 - Composite GitHub Action (`action.yml`, `uses: hajimism/tugtest@main`) wires Bun setup, `tug audit --diff`, `.tug/baseline.json` caching, `tug check` + `tug guard` with `TUG_SEED`, and idempotent PR comment updates.

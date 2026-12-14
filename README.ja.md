@@ -130,7 +130,27 @@ tug ask --format chat
 tug decide app/save#logs ignore --by alice --quote "ベストエフォートの計測ログなので落としても許容する"
 ```
 
-判断は追記限定の `tug/decisions.jsonl` に保存され、`tug check`（ルール 7 `E107`）が過去の書き換えや削除を検知します。全コマンドが `--json` 出力に対応しているため、Claude Code や Cursor などのコーディングエージェントは MCP サーバーなしで CLI を直接呼び出せます。
+判断は追記限定の `tug/decisions.jsonl` に保存され、`tug check`（ルール 7 `E107`）が過去の書き換えや削除を検知します。
+
+### エージェントネイティブ CLI（AgentDX）
+
+Claude Code や Cursor などのコーディングエージェントが MCP サーバーなしで迷わず使えるよう設計されています。
+
+```bash
+# 全コマンド・フラグ・ワークフロー・終了コードを 1 回の呼び出しで JSON 取得
+tug help --json
+tug find --help
+
+# stderr の進捗ログを抑止してコンテキスト消費を最小化
+tug find --diff main --json --quiet
+
+# 導入先リポジトリ向けの AGENTS.md ガイド / Agent Skill (SKILL.md) を生成
+tug guide
+tug guide --format skill > .claude/skills/tugtest/SKILL.md
+```
+
+- **stdout / stderr の厳格な分離**：`--json` 指定時はエラー時も含めて stdout に `version: 1` の純粋な JSON（エラー時は `{ version: 1, ok: false, error: { code, command, message, hint } }`）のみを出力し、進捗は stderr に分離します。
+- **明確な終了コード**：`0`（合格・保持）/ `1`（問題検出・未保持・リグレッション）/ `2`（使い方エラー・`Did you mean` 提案付き）。
 
 ---
 

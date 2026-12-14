@@ -8,45 +8,26 @@ import pkg from "../package.json";
 import { audit, formatAudit } from "./commands/audit/index.ts";
 import { check, formatCheck } from "./commands/check/index.ts";
 import { askQuestions, formatAskChat, recordDecision } from "./commands/decisions/index.ts";
-import {
-  diffTargets,
-  find,
-  formatFind,
-  formatPropose,
-  hotspots,
-  type Target,
-} from "./commands/find/index.ts";
+import { runFindCli } from "./commands/find/cli.ts";
 import { BASELINE, formatComment, formatGuard, GUARD_OUT, guard } from "./commands/guard/index.ts";
 import { formatProof, runProveCommand } from "./commands/prove/index.ts";
-import { parseDuration, parseJobs, parseRunner, parseTargetSpec } from "./core/args.ts";
-import { TargetError, UsageError } from "./core/errors.ts";
+import { parseDuration, parseJobs, parseRunner } from "./core/args.ts";
+import { UsageError } from "./core/errors.ts";
+import { formatGuide, type GuideFormat } from "./core/guide.ts";
+import {
+  type CommandName,
+  formatCommandHelp,
+  formatTopHelp,
+  helpSchemaJson,
+  isCommandName,
+  suggestCommand,
+} from "./core/help.ts";
 
 const DEFAULT_JOBS = String(Math.max(1, Math.min(4, availableParallelism())));
-
-const USAGE = `Usage: tug <command>
-
-  audit [--diff <ref>] [--strict] [--json]
-                                  Fast (<1s) static test-integrity & anti-tampering gate
-  find <file>#<symbol>... [--tests <path|glob>] [--runner <auto|bun|vitest|jest|playwright>] [--propose] [--area <name>] [--propose-out <file>] [--jobs <n>] [--json] [--timeout 120s]
-  find --diff <ref> [--tests <path|glob>] [--runner <auto|bun|vitest|jest|playwright>] [--propose] [--jobs <n>] [--json] [--timeout 120s]
-  find --hotspots [--top 5] [--since "12 months ago"] [--list] [--tests <path|glob>] [--propose] [--jobs <n>] [--json]
-                                  Break seams without a ledger and list where no test notices
-  prove [<claim>...] [--runner <auto|bun|vitest|jest|playwright>] [--jobs <n>] [--json] [--timeout 120s] [--keep]
-                                  Prove claims in the thin ledger (tug/*.yaml or confidence/*.yaml)
-  guard [--base <ref>] [--baseline .tug/baseline.json] [--out .tug/guard.json]
-        [--require-baseline] [--all] [--runner <auto|bun|vitest|jest|playwright>] [--jobs <n>] [--comment <file>] [--json] [--timeout 120s]
-                                  Ratchet CI gate: stop only when won confidence is lost
-  ask [--format chat|json] [--limit 5]
-                                  Generate counterfactual questions for undecided impl claims
-  decide <question|claim> <spec|bug|ignore|rewrite|unsure> --quote "<words>" [--text "<new>"]
-                                  Record a human decision in append-only decisions.jsonl
-  check [--base <ref>] [--json]   Validate ledger integrity (rules 1-4, 6, 7)
-  --version                       Print version
-  --help                          Show this help
-
-See README.md for the full design.`;
-
 const root = process.cwd();
+const isHelpFlag = (args: string[]) => args.includes("--help") || args.includes("-h");
+const wantsJson = (args: string[]) => args.includes("--json");
+const logger = (quiet: boolean) => (quiet ? () => {} : (l: string) => console.error(l));
 
 async function auditCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -72,11 +53,11 @@ async function checkCommand(args: string[]): Promise<number> {
   });
   const r = await check(root, values.base === undefined ? {} : { base: values.base });
   const ok = !r.problems.some((p) => p.level === "error");
-  if (values.json)
-    console.log(
-      JSON.stringify({ version: 1, ok, claims: r.claims, problems: r.problems }, null, 2),
-    );
-  else console.log(formatCheck(r));
+  console.log(
+    values.json
+      ? JSON.stringify({ version: 1, ok, claims: r.claims, problems: r.problems }, null, 2)
+      : formatCheck(r),
+  );
   return ok ? 0 : 1;
 }
 
@@ -86,6 +67,7 @@ async function proveCommand(args: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       json: { type: "boolean", default: false },
+      quiet: { type: "boolean", short: "q", default: false },
       timeout: { type: "string", default: "120s" },
       jobs: { type: "string", default: DEFAULT_JOBS },
       runner: { type: "string", default: "auto" },
@@ -98,111 +80,10 @@ async function proveCommand(args: string[]): Promise<number> {
     jobs: parseJobs(values.jobs),
     runner: parseRunner(values.runner),
     keep: values.keep,
-    log: (l) => console.error(l),
+    log: logger(values.quiet),
   });
   console.log(values.json ? JSON.stringify(p, null, 2) : formatProof(p));
   return p.claims.every((c) => c.state === "held") ? 0 : 1;
-}
-
-async function findCommand(args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: {
-      json: { type: "boolean", default: false },
-      timeout: { type: "string", default: "120s" },
-      jobs: { type: "string", default: DEFAULT_JOBS },
-      keep: { type: "boolean", default: false },
-      diff: { type: "string" },
-      hotspots: { type: "boolean", default: false },
-      top: { type: "string", default: "5" },
-      since: { type: "string", default: "12 months ago" },
-      list: { type: "boolean", default: false },
-      tests: { type: "string", multiple: true },
-      runner: { type: "string", default: "auto" },
-      propose: { type: "boolean", default: false },
-      area: { type: "string" },
-      "propose-out": { type: "string" },
-    },
-  });
-  const modes = [values.hotspots, values.diff !== undefined, positionals.length > 0].filter(
-    Boolean,
-  );
-  if (modes.length > 1)
-    throw new UsageError("specify only one of <file>#<symbol>, --diff <ref>, or --hotspots");
-
-  let targets: Target[];
-  if (values.diff !== undefined) {
-    targets = diffTargets(root, values.diff);
-    if (targets.length === 0) {
-      const empty = {
-        version: 1,
-        dirty: true,
-        ms: 0,
-        testFiles: 0,
-        testRuns: 0,
-        failingFiles: [],
-        targets: [],
-      };
-      console.log(
-        values.json
-          ? JSON.stringify(empty, null, 2)
-          : `No changed functions found since ${values.diff}.`,
-      );
-      return 0;
-    }
-  } else if (values.hotspots) {
-    const top = Number(values.top);
-    if (!Number.isInteger(top) || top < 1)
-      throw new UsageError(`--top "${values.top}" must be an integer >= 1`);
-    const ranked = hotspots(root, { since: values.since });
-    if (values.list) {
-      const shown = ranked.slice(0, top);
-      if (values.json) console.log(JSON.stringify({ version: 1, hotspots: shown }, null, 2));
-      else
-        for (const h of shown)
-          console.log(`${`${h.file}#${h.symbol}`.padEnd(48)} ${h.fixes} fix commit(s)`);
-      return 0;
-    }
-    targets = ranked.slice(0, top);
-    if (targets.length === 0) {
-      console.error(`tug find: no fix commits touching functions since "${values.since}"`);
-      return 0;
-    }
-  } else {
-    if (positionals.length === 0)
-      throw new UsageError("specify <file>#<symbol>, --diff <ref>, or --hotspots");
-    targets = positionals.map(parseTargetSpec);
-  }
-  try {
-    const r = await find(root, targets, {
-      timeoutMs: parseDuration(values.timeout),
-      jobs: parseJobs(values.jobs),
-      runner: parseRunner(values.runner),
-      ...(values.tests?.length ? { tests: values.tests } : {}),
-      keep: values.keep,
-      log: (l) => console.error(l),
-    });
-    if (values["propose-out"] !== undefined) {
-      const yaml = formatPropose(r, values.area ? { area: values.area } : {});
-      const dest = resolve(root, values["propose-out"]);
-      mkdirSync(dirname(dest), { recursive: true });
-      await Bun.write(dest, yaml);
-      console.log(
-        values.json
-          ? JSON.stringify({ ...r, proposed: values["propose-out"] }, null, 2)
-          : `${formatFind(r)}\n\nWrote proposed ledger to ${values["propose-out"]}`,
-      );
-    } else if (values.propose) {
-      console.log(formatPropose(r, values.area ? { area: values.area } : {}));
-    } else {
-      console.log(values.json ? JSON.stringify(r, null, 2) : formatFind(r));
-    }
-    return 0;
-  } catch (e) {
-    if (e instanceof TargetError) throw new UsageError(e.message);
-    throw e;
-  }
 }
 
 async function guardCommand(args: string[]): Promise<number> {
@@ -218,11 +99,12 @@ async function guardCommand(args: string[]): Promise<number> {
       runner: { type: "string", default: "auto" },
       comment: { type: "string" },
       json: { type: "boolean", default: false },
+      quiet: { type: "boolean", short: "q", default: false },
       timeout: { type: "string", default: "120s" },
     },
   });
   const seed = process.env.TUG_SEED ?? process.env.CT_SEED;
-  if (!seed) console.error("tug guard: TUG_SEED not set; skipping holdout breaks");
+  if (!seed && !values.quiet) console.error("tug guard: TUG_SEED not set; skipping holdout breaks");
   const r = await guard(root, {
     baseline: values.baseline,
     out: values.out,
@@ -231,13 +113,17 @@ async function guardCommand(args: string[]): Promise<number> {
     jobs: parseJobs(values.jobs),
     runner: parseRunner(values.runner),
     timeoutMs: parseDuration(values.timeout),
-    log: (l) => console.error(l),
+    log: logger(values.quiet),
     ...(values.base !== undefined ? { base: values.base } : {}),
     ...(seed ? { seed } : {}),
   });
-  if (values.comment !== undefined) await Bun.write(values.comment, formatComment(r));
-  const { result: _, ...shown } = r;
-  console.log(values.json ? JSON.stringify(shown, null, 2) : formatGuard(r));
+  if (values.comment !== undefined) {
+    const dest = resolve(root, values.comment);
+    mkdirSync(dirname(dest), { recursive: true });
+    await Bun.write(dest, formatComment(r));
+  }
+  const { result: _hidden, ...publicReport } = r;
+  console.log(values.json ? JSON.stringify(publicReport, null, 2) : formatGuard(r));
   return r.ok ? 0 : 1;
 }
 
@@ -246,15 +132,15 @@ async function askCommand(args: string[]): Promise<number> {
     args,
     options: {
       format: { type: "string", default: "chat" },
-      json: { type: "boolean", default: false },
       limit: { type: "string", default: "5" },
+      json: { type: "boolean", default: false },
     },
   });
-  if (values.format !== "chat" && values.format !== "json")
-    throw new UsageError(`--format "${values.format}" must be "chat" or "json"`);
   const limit = Number(values.limit);
   if (!Number.isInteger(limit) || limit < 1)
-    throw new UsageError(`--limit "${values.limit}" must be an integer >= 1`);
+    throw new UsageError(`--limit "${values.limit}" must be a positive integer`);
+  if (values.format !== "chat" && values.format !== "json")
+    throw new UsageError(`--format "${values.format}" must be "chat" or "json"`);
   const questions = await askQuestions(root, { limit });
   console.log(
     values.json || values.format === "json"
@@ -293,41 +179,133 @@ async function decideCommand(args: string[]): Promise<number> {
   });
   console.log(
     values.json
-      ? JSON.stringify(res, null, 2)
+      ? JSON.stringify({ version: 1, ...res }, null, 2)
       : `Recorded ${res.record.answer} for ${res.record.claim} in ${res.file}`,
   );
   return 0;
 }
 
-const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
+async function guideCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      format: { type: "string", default: "agents" },
+      json: { type: "boolean", default: false },
+    },
+  });
+  const fmt = values.json ? "json" : values.format;
+  if (fmt !== "agents" && fmt !== "skill" && fmt !== "json")
+    throw new UsageError(`--format "${fmt}" must be "agents", "skill", or "json"`);
+  console.log(formatGuide(fmt as GuideFormat));
+  return 0;
+}
+
+async function helpCommand(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { json: { type: "boolean", default: false } },
+  });
+  if (values.json) {
+    console.log(JSON.stringify(helpSchemaJson(pkg.version), null, 2));
+    return 0;
+  }
+  const target = positionals[0];
+  if (target === undefined) {
+    console.log(formatTopHelp());
+    return 0;
+  }
+  if (!isCommandName(target)) {
+    const suggestion = suggestCommand(target);
+    const hint = suggestion ? ` Did you mean \`tug ${suggestion}\`?` : "";
+    throw new UsageError(`unknown command "${target}".${hint}`);
+  }
+  console.log(formatCommandHelp(target));
+  return 0;
+}
+
+const COMMANDS: Record<CommandName, (args: string[]) => Promise<number>> = {
   audit: auditCommand,
   check: checkCommand,
   prove: proveCommand,
-  find: findCommand,
+  find: (args) => runFindCli(root, args, DEFAULT_JOBS),
   guard: guardCommand,
   ask: askCommand,
   decide: decideCommand,
+  guide: guideCommand,
+  help: helpCommand,
 };
 
-const [command, ...rest] = process.argv.slice(2);
+function emitError(
+  jsonMode: boolean,
+  code: string,
+  command: string | undefined,
+  message: string,
+  hint: string,
+  exitCode: number,
+): never {
+  if (jsonMode) {
+    console.log(
+      JSON.stringify(
+        {
+          version: 1,
+          ok: false,
+          error: { code, ...(command ? { command } : {}), message, hint },
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    console.error(`${command ? `tug ${command}` : "tug"}: ${message}`);
+    if (hint) console.error(hint);
+  }
+  process.exit(exitCode);
+}
 
-if (command === "--version") {
+const [command, ...rest] = process.argv.slice(2);
+const jsonOut = wantsJson(rest);
+
+if (command === "--version" || command === "-V") {
   console.log(pkg.version);
-} else if (command === "--help") {
-  console.log(USAGE);
+} else if (command === "--help" || command === "-h") {
+  console.log(formatTopHelp());
+} else if (command === undefined) {
+  console.error(formatTopHelp());
+  process.exit(2);
+} else if (!isCommandName(command)) {
+  const suggestion = suggestCommand(command);
+  const hint = suggestion
+    ? `Did you mean \`tug ${suggestion}\`? Run \`tug --help\` for all commands.`
+    : "Run `tug --help` or `tug help --json` to list all commands.";
+  if (jsonOut) {
+    emitError(true, "UNKNOWN_COMMAND", command, `unknown command "${command}"`, hint, 2);
+  }
+  console.error(`tug: unknown command "${command}"`);
+  if (suggestion) console.error(`Did you mean \`tug ${suggestion}\`?\n`);
+  console.error(formatTopHelp());
+  process.exit(2);
+} else if (isHelpFlag(rest)) {
+  console.log(formatCommandHelp(command));
 } else {
-  const run = command === undefined ? undefined : COMMANDS[command];
-  if (run === undefined) {
-    if (command !== undefined) console.error(`tug: unknown command "${command}"\n`);
-    console.error(USAGE);
-    process.exit(2);
-  }
-  try {
-    process.exit(await run(rest));
-  } catch (e) {
-    if (!(e instanceof UsageError) && !(e as { code?: string }).code?.startsWith("ERR_PARSE_ARGS"))
-      console.error((e as Error).stack);
-    console.error(`tug ${command}: ${(e as Error).message}`);
-    process.exit(2);
-  }
+  COMMANDS[command](rest).then(
+    (code) => {
+      if (code !== 0) process.exit(code);
+    },
+    (e: unknown) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      const isUsage =
+        e instanceof UsageError ||
+        (e instanceof Error && (e as { code?: string }).code?.startsWith("ERR_PARSE_ARGS_"));
+      const hint = `Run \`tug ${command} --help\` to see usage and examples.`;
+      emitError(
+        jsonOut,
+        isUsage ? "USAGE_ERROR" : "INTERNAL_ERROR",
+        command,
+        msg,
+        hint,
+        isUsage ? 2 : 1,
+      );
+    },
+  );
 }
