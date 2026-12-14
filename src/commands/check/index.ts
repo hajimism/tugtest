@@ -1,3 +1,4 @@
+import { captureProblem } from "../../ledger/captured.ts";
 // `tug check` command orchestration.
 import { activeLedgerDir, ledgerFiles, loadLedger } from "../../ledger/schema.ts";
 import {
@@ -26,6 +27,8 @@ export async function check(root: string, opts: { base?: string } = {}): Promise
     });
   const texts = new Map<string, string | null>();
   for (const c of ledger.claims) {
+    const mismatch = captureProblem(c);
+    if (mismatch) problems.push(mismatch);
     problems.push(...checkSources(c), ...checkSeamsNamed(c), ...checkFakesBound(c, ledger.claims));
     for (const j of c.seams) problems.push(...checkSeamFound(root, c, j, texts));
   }

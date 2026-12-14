@@ -12,6 +12,7 @@ function tug(...args: string[]) {
 const SUBCOMMANDS = [
   "audit",
   "find",
+  "capture",
   "prove",
   "guard",
   "ask",

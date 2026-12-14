@@ -1,6 +1,8 @@
+import { captureHelp } from "./capture-help.ts";
 // Single source of truth for CLI help, subcommand specs, workflow, and `tug help --json`.
 export type CommandName =
   | "audit"
+  | "capture"
   | "find"
   | "prove"
   | "guard"
@@ -74,6 +76,7 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
     exitCodes: { "0": "no error findings", "1": "error findings detected", "2": "usage error" },
     jsonKeys: ["version", "ok", "filesScanned", "testsScanned", "findings[]", "ms"],
   },
+  capture: captureHelp,
   find: {
     usage:
       "tug find (<file>#<symbol>... | --diff <ref> | --hotspots) [--tests <path|glob>] [--runner <mode>] [--propose] [--propose-out <file>] [--jobs <n>] [--quiet] [--json]",

@@ -1,0 +1,43 @@
+export const captureHelp = {
+  usage:
+    "tug capture [--fix <commit>] [--target <file#symbol>] [--tests <file>] [--write] [--json]",
+  summary: "Replay a fix with parent and fixed tests and preview a verified defect claim",
+  examples: [
+    "tug capture --fix HEAD",
+    "tug capture --target src/price.ts#shipping --tests tests/price.test.ts --write",
+  ],
+  options: [
+    { flag: "--fix <commit>", description: "Single-parent fix (default HEAD)" },
+    { flag: "--target <file#symbol>", description: "Modified function in both revisions" },
+    { flag: "--tests <file>", description: "One added or modified test file" },
+    { flag: "--write", description: "Create a verified ledger without overwriting" },
+    { flag: "--runner <mode>", description: "auto, bun, vitest, jest or playwright" },
+    { flag: "--timeout <dur>", description: "Per run (default 120s)" },
+    { flag: "--json", description: "Print capture report" },
+  ],
+  exitCodes: {
+    "0": "verified",
+    "1": "unconfirmed or execution error",
+    "2": "invalid selection or output conflict",
+  },
+  jsonKeys: [
+    "version",
+    "ok",
+    "status",
+    "fix",
+    "parent",
+    "target",
+    "tests",
+    "before",
+    "improved",
+    "after",
+    "witnesses[]",
+    "parentWitnesses[]",
+    "notes[]",
+    "testRuns",
+    "claim",
+    "ledger",
+    "written",
+    "yaml?",
+  ],
+};

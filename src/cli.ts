@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { audit, formatAudit } from "./commands/audit/index.ts";
+import { runCaptureCli } from "./commands/capture/index.ts";
 import { check, formatCheck } from "./commands/check/index.ts";
 import { askQuestions, formatAskChat, recordDecision } from "./commands/decisions/index.ts";
 import { runFindCli } from "./commands/find/cli.ts";
@@ -227,6 +228,7 @@ async function helpCommand(args: string[]): Promise<number> {
 const COMMANDS: Record<CommandName, (args: string[]) => Promise<number>> = {
   audit: auditCommand,
   check: checkCommand,
+  capture: (args) => runCaptureCli(root, args),
   prove: proveCommand,
   find: (args) => runFindCli(root, args, DEFAULT_JOBS),
   guard: guardCommand,

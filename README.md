@@ -1,15 +1,49 @@
 # tugtest
 
-**Which calls could disappear while your tests still pass?**
+**Would your tests still catch a bug you already fixed?**
 
 > **[日本語版 README (README.ja.md)](./README.ja.md)**
 
-`tugtest` (`tug`) is a TypeScript CLI that removes calls or forces branches in working copies and checks whether your tests notice. Start a review with `tug find --diff origin/main`. No ledger is required.
+`tugtest` (`tug`) is a TypeScript CLI that replays a bug fix from Git and checks whether the regression test still catches it on later PRs. For code without a known fix, use `tug find --diff origin/main` to explore changes your tests might miss.
 
-Try it from a checkout with Bun 1.4+ and Git. The demo creates a temporary project and cleans it up.
+## Keep a regression test effective
+
+Run this temporary project from the tugtest checkout with Bun 1.4+ and Git.
 
 ```sh
 bun install --frozen-lockfile
+bun run demo:capture
+```
+
+Orders of exactly 100 should ship free. The fix changes `> 100` to `>= 100`.
+
+| Test input | Fixed code | Restore the old function |
+| --- | --- | --- |
+| 101, original test | Pass | Pass twice, regression missed |
+| 100, boundary test | Pass | Assertion fails twice, regression caught |
+
+At the end of the demo only the old test is restored. Ordinary tests pass, but `tug guard` blocks the loss of detection.
+
+### Capture a fix in your project
+
+Run from your project's root. Substitute `bun /path/to/tugtest/src/cli.ts` for `tug` when running from a checkout. Use trusted history. The command runs historical code and tests with your current environment.
+
+```sh
+tug capture --fix HEAD
+tug capture --fix HEAD --target src/order.ts#shipping --tests tests/order.test.ts --write
+tug check && tug prove
+tug guard
+```
+
+- Preview first. Select one existing changed function and one added or modified test file from a single-parent commit. Omit selectors when unambiguous. The selected function and test file must still match the fix.
+- Only the function reverts to its parent text. Other code and dependencies stay current. Review the edit and failing test before using `--write`. It creates a new ledger without overwriting existing files.
+- With `--json`, `improved: true` requires both test versions to pass on fixed code, two misses by the parent tests and two assertion failures by the fix tests on the inverse. A verified edit can also be saved when parent tests were absent, never reached the code or already caught it. Broken baselines and inconclusive runs prevent saving.
+- Guard replays saved defects every time, including the first CI run. You can update test bindings and descriptions. E108 flags a mismatch between the ID and recorded edit or source. If a refactor invalidates the anchor, retire the old claim with a reason and provide a replacement.
+- Multi-function reversals and automatic rename tracking are unsupported. See the [real fixes and negative control](acceptance/dek/README.md).
+
+## Find missing assertions without a prior fix
+
+```sh
 bun run demo
 ```
 

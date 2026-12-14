@@ -4,6 +4,7 @@ import { COMMAND_NAMES, EXIT_CODES, WORKFLOW_STEPS } from "./help.ts";
 export type GuideFormat = "agents" | "skill" | "json";
 
 const AGENT_RULES = [
+  "For a focused bug fix, preview tug capture --fix HEAD --json. Only improved=true shows a measured gain over a passing parent suite. Review the inverse before using --write.",
   "Always pass `--json` (and `--quiet` for find/prove/guard) when invoking `tug` programmatically.",
   "Never weaken, skip, or delete tests to silence `tug audit` or `tug find`; fix the underlying seam or assertion.",
   "Never hand-edit or delete rows in `tug/decisions.jsonl`; always record human intent via `tug decide`.",
@@ -40,7 +41,7 @@ ${Object.entries(EXIT_CODES)
 
 const SKILL_FRONTMATTER = `---
 name: tugtest
-description: Verify that TypeScript tests actually notice broken seams using the tug CLI (audit, find, prove, guard, ask, decide, check). Use before opening a PR, after AI-generated test edits, when reviewing test quality, or when closing coverage/seam gaps.
+description: Verify that TypeScript tests actually notice broken seams using the tug CLI (audit, find, capture, prove, guard, ask, decide, check). Use before opening a PR, after AI-generated test edits, when reviewing test quality, or when closing coverage/seam gaps.
 ---
 
 `;

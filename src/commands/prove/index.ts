@@ -2,6 +2,7 @@
 import { UsageError } from "../../core/errors.ts";
 import type { Proof, RunnerOption } from "../../core/types.ts";
 import { verifyClaims } from "../../engine/verify.ts";
+import { captureProblem } from "../../ledger/captured.ts";
 import { loadLedger, selectClaims } from "../../ledger/schema.ts";
 import { saveResults } from "../../ledger/state.ts";
 
@@ -23,6 +24,10 @@ export async function runProveCommand(root: string, opts: ProveCommandOptions): 
     throw new UsageError(`cannot read ledger (run \`tug check\`): ${broken[0]?.message}`);
   const claims = selectClaims(ledger.claims, opts.names);
   if (typeof claims === "string") throw new UsageError(`no claim matches "${claims}"`);
+  for (const claim of claims) {
+    const problem = captureProblem(claim);
+    if (problem) throw new UsageError(`E108 ${claim.id}: ${problem.message}`);
+  }
   const p = await verifyClaims(root, claims, {
     timeoutMs: opts.timeoutMs,
     jobs: opts.jobs,

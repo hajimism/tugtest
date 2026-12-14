@@ -9,6 +9,7 @@ import type { RunnerOption, Span } from "../../core/types.ts";
 import { verifyClaims } from "../../engine/verify.ts";
 import { gitTry } from "../../infra/git.ts";
 import { SOURCE_FILE_PATTERN } from "../../infra/test-discovery.ts";
+import { isCaptured } from "../../ledger/captured.ts";
 import { ledgerAt } from "../../ledger/git-ledger.ts";
 import { type Claim, LEDGER_DIRS, loadLedger, type Seam } from "../../ledger/schema.ts";
 import { STATE_DIR, saveDisclosed } from "../../ledger/state.ts";
@@ -124,6 +125,7 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
     const b = before[c.id];
     const p = prints.get(c.id);
     if (
+      isCaptured(c.id) ||
       opts.all ||
       b === undefined ||
       b.entry !== p?.entry ||
@@ -165,7 +167,9 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
         }
       : {}),
     recheck: (c, j, br) =>
-      index.detectedBefore.has(`${c.id}\0${breakKey(j, br)}`) || index.losesHold(c.id, j, br),
+      (isCaptured(c.id) && br.from === "ledger") ||
+      index.detectedBefore.has(`${c.id}\0${breakKey(j, br)}`) ||
+      index.losesHold(c.id, j, br),
   });
 
   const result: GuardFile = {

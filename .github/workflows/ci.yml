@@ -28,6 +28,7 @@ jobs:
       - run: bun run typecheck
       - run: bun test
       - run: bun run demo
+      - run: bun run demo:capture
 
   # Dogfood tugtest on its own seams and tests.
   dogfood:

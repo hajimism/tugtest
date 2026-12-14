@@ -7,6 +7,7 @@ import type {
   DisclosedBreak,
   JoinResult,
 } from "../../core/types.ts";
+import { captureProblem, isCaptured } from "../../ledger/captured.ts";
 import type { Claim, Retired } from "../../ledger/schema.ts";
 
 export type GuardClaim = {
@@ -111,6 +112,22 @@ export function computeChanges(params: {
   for (const c of params.claims) {
     const now = params.after[c.id] as GuardClaim;
     const was = params.before[c.id];
+    if (isCaptured(c.id)) {
+      const mismatch = captureProblem(c);
+      const edit = now.result.joins.flatMap((j) => j.breaks).find((b) => b.from === "ledger");
+      if (mismatch || edit?.outcome !== "detected") {
+        const reason =
+          mismatch?.message ?? edit?.note ?? now.result.reason ?? edit?.outcome ?? now.state;
+        changes.push({
+          id: c.id,
+          change: "regressed",
+          ...(was ? { from: was.state } : {}),
+          to: now.state,
+          reasons: [`historical regression ${c.source ?? c.id} · ${c.text ?? c.id} · ${reason}`],
+        });
+        continue;
+      }
+    }
     if (was === undefined) {
       changes.push({ id: c.id, change: "new", to: now.state, reasons: [] });
       continue;

@@ -45,7 +45,10 @@ export function formatGuard(r: GuardReport): string {
     lines.push("", "New claims");
     for (const c of added) lines.push(`  ${pad(c.id, w)}${c.to ? MARK[c.to] : ""}`);
   }
-  const waiting = Object.entries(r.result.claims).filter(([, c]) => c.state !== "held");
+  const blocking = new Set(r.changes.filter((c) => c.change === "regressed").map((c) => c.id));
+  const waiting = Object.entries(r.result.claims).filter(
+    ([id, c]) => c.state !== "held" && !blocking.has(id),
+  );
   if (waiting.length) {
     lines.push("", "Unheld claims (informational)");
     for (const [id, c] of waiting)
