@@ -167,3 +167,69 @@ describe("tug CLI & AgentDX", () => {
     expect(doc.rules.length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe("command discovery", () => {
+  test("group every command once and share task routes with the generated guide", () => {
+    const schema = JSON.parse(tug("help", "--json").out);
+    const guide = JSON.parse(tug("guide", "--json").out);
+    expect(schema.groups.flatMap((g: { commands: string[] }) => g.commands).sort()).toEqual(
+      [...SUBCOMMANDS].sort(),
+    );
+    expect(schema.workflow).toEqual(guide.workflow);
+    expect(schema.workflow[0].command).toContain("tug capture");
+    const top = tug("--help").out;
+    for (const group of schema.groups) expect(top).toContain(group.title);
+    expect(tug("guide").out).toContain(schema.workflow[0].command);
+  });
+  test("machine help supports the same entry points as text help", () => {
+    const full = JSON.parse(tug("help", "--json").out);
+    expect(JSON.parse(tug("--help", "--json").out)).toEqual(full);
+    for (const cmd of SUBCOMMANDS) {
+      const named = JSON.parse(tug("help", cmd, "--json").out);
+      expect(named.commands).toEqual({ [cmd]: full.commands[cmd] });
+      expect(JSON.parse(tug(cmd, "-h", "--json").out)).toEqual(named);
+    }
+    for (const args of [
+      ["help", "bogus"],
+      ["help", "guard", "find"],
+      ["decide", "a", "spec", "extra"],
+    ]) {
+      const r = tug(...args, "--json");
+      expect(r.code).toBe(2);
+      expect(JSON.parse(r.out).error.code).toBe("USAGE_ERROR");
+    }
+  });
+  test("discover selection, execution and output flags from the schema", () => {
+    const { commands } = JSON.parse(tug("help", "--json").out);
+    const flags = (cmd: string) =>
+      commands[cmd].options.map((o: { flag: string }) => o.flag).join(" ");
+    for (const name of ["--top", "--since", "--list", "--keep"])
+      expect(flags("find")).toContain(name);
+    for (const cmd of ["capture", "find", "prove", "guard"]) {
+      expect(flags(cmd)).toContain("--timeout");
+      expect(flags(cmd)).toContain("--runner");
+    }
+    expect(JSON.parse(tug("--version", "--json").out)).toMatchObject({
+      version: 1,
+      cliVersion: pkg.version,
+    });
+  });
+});
+
+test("long command help separates selection, execution and output for humans and agents", () => {
+  for (const cmd of ["capture", "find", "guard", "prove"]) {
+    const r = tug(cmd, "--help");
+    expect(r.out.split("\n")[0]?.length).toBeLessThan(100);
+    expect(r.out).toContain("Execution:");
+    expect(r.out).toContain("Output:");
+    const doc = JSON.parse(tug(cmd, "--help", "--json").out);
+    expect(doc.commands[cmd].options).toContainEqual(
+      expect.objectContaining({
+        name: "timeout",
+        type: "string",
+        group: "Execution",
+        default: "120s",
+      }),
+    );
+  }
+});

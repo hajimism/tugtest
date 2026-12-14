@@ -29,6 +29,7 @@ jobs:
       - run: bun test
       - run: bun run demo
       - run: bun run demo:capture
+      - run: bun run demo:split
 
   # Dogfood tugtest on its own seams and tests.
   dogfood:

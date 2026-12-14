@@ -68,3 +68,15 @@ mise exec -- bun test tests/incremental.test.ts tests/action.test.ts tests/run.t
 mise exec -- bun acceptance/dek/selection.ts "$DEK" --auto
 mise exec -- bun acceptance/dek/drift.ts "$DEK"
 ```
+
+## 一部の検出力だけが落ちる例と、自身の修正履歴での対照実験（2026-12-15）
+
+macOS、Bun 1.4.2 で実行した。`bun run demo:split` は一時リポジトリに送料と通貨の修正を作る。両方を同時に戻すと、境界値の入力を100から101に変更しても通貨の検証が失敗する。基準との比較で `witnessLosses` に送料のテスト名が出て終了コードは0。修正時点で `capture --split --write` も行い、同じ入力変更を試すと、送料だけを戻す検証で2回見逃し、guard は1で停止した。入力を100に戻すと通過した。これは合成例で、一般の修正をどれだけ分割できるかは未測定。
+
+自身の修正 e7de48a では、期待値に「timed out」を含む AssertionError がタイムアウト扱いになる問題を対象にした。83c50d5 の対象関数とテストファイルが修正時と一致することを利用した。
+
+```sh
+bun src/cli.ts capture --fix e7de48a --target src/runtime/report.ts#failureKind --tests tests/run.test.ts --json
+```
+
+親のテストは2回とも見逃し、修正後のテストは2回とも検出した。計8実行。保存した [台帳](../tug/fix-e7de48af6090-12349a90b27d7a07.yaml) を 83c50d5 の一時コピーに追加し、変更中の CLI で `guard --all --out .tug/baseline.json` を実行した。4件すべて保持。次に一時コピー内の tests/run.test.ts だけを e7de48a の親の内容に戻した。対象ファイルの通常テストは13件すべて通過し、`guard --require-baseline --all` はこの修正1件で停止した。残り3件は保持。実際の履歴に対してテストの劣化を人為的に作った実験であり、過去の本番障害を予防できた件数ではない。

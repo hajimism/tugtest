@@ -188,3 +188,29 @@ claims:
     expect(codes).toContain("A204"); // ledger-weakened
   });
 });
+
+test("A201 accepts an unambiguous title-only rename in the same suite", async () => {
+  const original =
+    'describe("orders",()=>{test("free shipping",()=>expect(shipping(100)).toBe(0));});';
+  const renamed = original.replace("free shipping", "free delivery");
+  const root = project({ "order.test.ts": original }, { commit: true });
+  write(root, { "order.test.ts": renamed });
+  expect((await audit(root, { diff: "HEAD" })).findings).toEqual([]);
+  for (const edited of [
+    renamed.replace("100", "101"),
+    renamed.replace("test(", "test.skip("),
+    renamed.replace("orders", "baskets"),
+    renamed + renamed.replace("delivery", "postage"),
+  ]) {
+    write(root, { "order.test.ts": edited });
+    const result = await audit(root, { diff: "HEAD" });
+    expect(result.findings.some((f) => f.code === "A201")).toBe(true);
+  }
+});
+test("A201 cannot count an unchanged sibling as a rename", async () => {
+  const one = 'test("one",()=>expect(f()).toBe(0));';
+  const two = one.replace("one", "two");
+  const root = project({ "order.test.ts": one + two }, { commit: true });
+  write(root, { "order.test.ts": two });
+  expect((await audit(root, { diff: "HEAD" })).findings.map((f) => f.code)).toContain("A201");
+});

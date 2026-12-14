@@ -1,18 +1,15 @@
 import { captureHelp } from "./capture-help.ts";
-// Single source of truth for CLI help, subcommand specs, workflow, and `tug help --json`.
-export type CommandName =
-  | "audit"
-  | "capture"
-  | "find"
-  | "prove"
-  | "guard"
-  | "ask"
-  | "decide"
-  | "check"
-  | "guide"
-  | "help";
+import { type CommandName, describeOptions } from "./options.ts";
 
-type OptionSpec = { flag: string; description: string };
+const GROUPS = [
+  { title: "Protect fixes", commands: ["capture", "guard"] },
+  { title: "Explore changes", commands: ["find", "audit"] },
+  { title: "Inspect saved claims", commands: ["check", "prove"] },
+  { title: "Resolve intent", commands: ["ask", "decide"] },
+  { title: "Get help", commands: ["help", "guide"] },
+] as const satisfies readonly { title: string; commands: readonly CommandName[] }[];
+
+type OptionSpec = ReturnType<typeof describeOptions>[number];
 
 type CommandSpec = {
   usage: string;
@@ -24,105 +21,92 @@ type CommandSpec = {
 };
 
 export const EXIT_CODES: Record<string, string> = {
-  "0": "passed / all targeted claims held / help printed",
-  "1": "findings detected, unheld claims, or CI ratchet regression",
+  "0": "passed or completed (find can report gaps)",
+  "1": "failed check, insufficient evidence, regression or execution error",
   "2": "usage error, unknown command, or invalid arguments",
 };
 
+// Independent entry points. Keep the numbered v1 workflow for existing clients.
 export const WORKFLOW_STEPS = [
   {
-    step: 1,
-    command: "tug audit --diff main --json",
-    purpose: "Catch test theater and PR test tampering statically (<1s)",
+    task: "Verify a fix",
+    command: "tug capture --fix HEAD --auto --json",
+    purpose: "Review the inverse and witnesses before saving with --write.",
   },
   {
-    step: 2,
-    command: "tug find --diff main --json --quiet",
-    purpose: "Break changed seams with zero config to find unreached or survived gaps",
+    task: "Explore a PR",
+    command: "tug find --diff origin/main --json --quiet",
+    purpose: "Review survived and unreached changes. Use --propose to preview a ledger.",
   },
   {
-    step: 3,
-    command: "tug find --diff main --propose-out tug/feature.yaml",
-    purpose: "Draft a thin ledger for surviving/unreached seams",
+    task: "Review test edits",
+    command: "tug audit --diff origin/main --json",
+    purpose: "Inspect static findings without running tests.",
   },
   {
-    step: 4,
-    command: "tug ask --json && tug decide <id> <spec|bug|ignore|rewrite|unsure> --quote '...'",
-    purpose: "Resolve ambiguous `source: impl` claims with explicit human intent",
+    task: "Validate a ledger",
+    command: "tug check --json",
+    purpose: "Check sources, anchors and decisions without running tests.",
   },
   {
-    step: 5,
-    command: "tug check --json && tug prove --json --quiet",
-    purpose: "Validate ledger integrity and prove every claim with 2-run confirmation",
+    task: "Replay a claim",
+    command: "tug prove <claim> --json --quiet",
+    purpose: "Inspect the failing tests for one claim. Omit the ID to replay all.",
   },
   {
-    step: 6,
+    task: "Check a PR in CI",
     command: "tug guard --require-baseline --json --quiet",
-    purpose: "Enforce per-claim CI ratchet and holdout breaks (TUG_SEED)",
+    purpose: "Restore a trusted baseline first. For an initial run use tug guard --all.",
   },
-] as const;
+  {
+    task: "Resolve intent",
+    command: "tug ask --json",
+    purpose: "Ask the human before recording their words with tug decide.",
+  },
+].map((route, i) => ({ step: i + 1, ...route }));
 
 const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
   audit: {
     usage: "tug audit [--diff <ref>] [--strict] [--json]",
-    summary:
-      "Fast (<1s) static test-integrity & PR diff anti-tampering gate (A101-A106, A201-A204)",
+    summary: "Check test integrity and PR edits without running tests",
     examples: ["tug audit", "tug audit --diff origin/main --json", "tug audit --strict --json"],
-    options: [
-      { flag: "--diff <ref>", description: "Compare tests and ledger against git ref (A201-A204)" },
-      { flag: "--strict", description: "Treat A101/A102/A105 warnings as errors (exit 1)" },
-      { flag: "--json", description: "Emit AuditResult v1 JSON on stdout" },
-    ],
+    options: describeOptions("audit"),
     exitCodes: { "0": "no error findings", "1": "error findings detected", "2": "usage error" },
     jsonKeys: ["version", "ok", "filesScanned", "testsScanned", "findings[]", "ms"],
   },
-  capture: captureHelp,
+  capture: { ...captureHelp, options: describeOptions("capture") },
   find: {
-    usage:
-      "tug find (<file>#<symbol>... | --diff <ref> | --hotspots) [--tests <path|glob>] [--runner <mode>] [--propose] [--propose-out <file>] [--jobs <n>] [--quiet] [--json]",
-    summary: "Break seams without a ledger and report unreached or survived candidates",
+    usage: "tug find (<file>#<symbol>... | --diff <ref> | --hotspots) [options]",
+    summary: "Find changes your tests miss, without a ledger",
     examples: [
-      "tug find --diff main --json --quiet",
+      "tug find --diff origin/main --json --quiet",
       "tug find src/pricing.ts#applyCoupon --tests tests/order.test.ts --json",
       "tug find --hotspots --top 5 --propose-out tug/hotspots.yaml",
     ],
-    options: [
-      { flag: "--diff <ref>", description: "Target only seams on lines changed since git ref" },
-      { flag: "--hotspots", description: "Rank and test functions most touched by fix commits" },
-      {
-        flag: "--tests <path|glob>",
-        description: "Narrow test files scanned for reach (repeatable)",
-      },
-      { flag: "--runner <mode>", description: "auto | bun | vitest | jest | playwright" },
-      { flag: "--propose", description: "Print a thin tug/*.yaml draft covering gaps" },
-      { flag: "--propose-out <file>", description: "Write proposed thin ledger YAML to file" },
-      { flag: "--area <name>", description: "Area name used in --propose output" },
-      { flag: "--jobs <n>", description: "Parallel worker copies (default: min(4, CPUs))" },
-      { flag: "--timeout <dur>", description: "Per-run timeout e.g. 120s, 500ms, 2m" },
-      { flag: "-q, --quiet", description: "Suppress progress lines on stderr" },
-      { flag: "--json", description: "Emit FindResult v1 JSON on stdout" },
-    ],
+    options: describeOptions("find"),
     exitCodes: { "0": "scan completed", "2": "usage error or invalid target" },
-    jsonKeys: ["version", "dirty", "ms", "testFiles", "testRuns", "failingFiles[]", "targets[]"],
+    jsonKeys: [
+      "version",
+      "dirty",
+      "ms",
+      "testFiles",
+      "testRuns",
+      "failingFiles[]",
+      "targets[]",
+      "hotspots[]?",
+      "yaml?",
+      "proposed?",
+    ],
   },
   prove: {
-    usage:
-      "tug prove [<claim>...] [--runner <mode>] [--jobs <n>] [--timeout <dur>] [--keep] [--quiet] [--json]",
-    summary: "Prove claims in tug/*.yaml with reach probes, seam breaks, and 2-run confirmation",
+    usage: "tug prove [<claim>...] [options]",
+    summary: "Run saved claims and inspect which tests catch each break",
     examples: [
       "tug prove --json --quiet",
       "tug prove pricing/coupon#vip-override --json",
       "tug prove --runner vitest --jobs 4",
     ],
-    options: [
-      { flag: "<claim>...", description: "Optional claim IDs to prove (proves all if omitted)" },
-      { flag: "--runner <mode>", description: "auto | bun | vitest | jest | playwright" },
-      { flag: "--jobs <n>", description: "Parallel worker copies" },
-      { flag: "--timeout <dur>", description: "Per-run timeout (default: 120s)" },
-      { flag: "--keep", description: "Keep isolated worktree copy for debugging" },
-      { flag: "-q, --quiet", description: "Suppress progress lines on stderr" },
-      { flag: "--json", description: "Emit Proof v1 JSON on stdout" },
-    ],
+    options: describeOptions("prove"),
     exitCodes: {
       "0": "all targeted claims held",
       "1": "one or more claims not held",
@@ -131,39 +115,13 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
     jsonKeys: ["version", "dirty", "ms", "testRuns", "claims[]"],
   },
   guard: {
-    usage:
-      "tug guard [--base <ref>] [--baseline <file>] [--out <file>] [--require-baseline] [--incremental <context>] [--all] [--runner <mode>] [--jobs <n>] [--comment <file>] [--quiet] [--json]",
-    summary: "Ratchet CI gate: stop only when won confidence is lost, plus TUG_SEED holdouts",
+    usage: "tug guard [--all] [--require-baseline] [options]",
+    summary: "Replay saved defects and block lost detection in CI",
     examples: [
       "tug guard --json --quiet",
       "TUG_SEED=$SECRET tug guard --require-baseline --comment .tug/comment.md --json",
     ],
-    options: [
-      { flag: "--base <ref>", description: "Git ref for retired-claim comparison" },
-      {
-        flag: "--baseline <file>",
-        description: "Baseline file path (default: .tug/baseline.json)",
-      },
-      { flag: "--out <file>", description: "Guard output file path (default: .tug/guard.json)" },
-      { flag: "--require-baseline", description: "Fail closed if baseline file does not exist" },
-      {
-        flag: "--incremental <context>",
-        description:
-          "Extend 24h reuse to captured defects in static Bun suites. Change the key when external inputs change.",
-      },
-      { flag: "--all", description: "Re-prove all claims instead of carrying unchanged ones" },
-      {
-        flag: "--comment <file>",
-        description: "Write PR comment Markdown disclosing failed holdouts",
-      },
-      { flag: "--runner <mode>", description: "auto | bun | vitest | jest | playwright" },
-      { flag: "--jobs <n>", description: "Parallel worker copies" },
-      { flag: "-q, --quiet", description: "Suppress progress lines on stderr" },
-      {
-        flag: "--json",
-        description: "Emit GuardReport v1 JSON on stdout (never leaks raw holdouts)",
-      },
-    ],
+    options: describeOptions("guard"),
     exitCodes: {
       "0": "no regression",
       "1": "regression or missing required baseline",
@@ -176,6 +134,8 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
       "ledgerChanged[]",
       "changes[]",
       "disclosed[]",
+      "witnessLosses[]",
+      "adapted[]",
       "reuse",
       "testRuns",
       "ms",
@@ -183,102 +143,80 @@ const COMMANDS_SPEC: Record<CommandName, CommandSpec> = {
   },
   ask: {
     usage: "tug ask [--format chat|json] [--limit <n>] [--json]",
-    summary: "Generate counterfactual human-intent questions for undecided `source: impl` claims",
+    summary: "List unresolved questions for a human",
     examples: ["tug ask", "tug ask --json --limit 5"],
-    options: [
-      { flag: "--format <chat|json>", description: "Output format (default: chat)" },
-      { flag: "--limit <n>", description: "Max questions returned (default: 5)" },
-      { flag: "--json", description: "Shorthand for --format json (AskReport v1)" },
-    ],
+    options: describeOptions("ask"),
     exitCodes: { "0": "questions generated", "2": "usage error" },
     jsonKeys: ["version", "questions[]"],
   },
   decide: {
     usage:
-      'tug decide <question|claim> <spec|bug|ignore|rewrite|unsure> --quote "<words>" [--text "<new>"] [--by <name>] [--via agent|human] [--json]',
-    summary: "Append a human intent decision to append-only tug/decisions.jsonl",
+      'tug decide <question|claim> <spec|bug|ignore|rewrite|unsure> --quote "<words>" [options]',
+    summary: "Record a human decision and its original wording",
     examples: [
       'tug decide q-1234 spec --quote "Required by customer SLA" --json',
       'tug decide area/fn#claim ignore --quote "Legacy telemetry only" --via human',
     ],
-    options: [
-      { flag: "--quote <words>", description: "Human quote justifying the decision" },
-      { flag: "--text <new>", description: "Updated claim text when answer is `rewrite`" },
-      { flag: "--by <name>", description: "Decision author (defaults to git user.name)" },
-      { flag: "--via <agent|human>", description: "Who recorded the decision (default: agent)" },
-      { flag: "--json", description: "Emit DecisionWrite v1 JSON on stdout" },
-    ],
+    options: describeOptions("decide"),
     exitCodes: { "0": "decision appended", "2": "usage error or unknown claim/question" },
     jsonKeys: ["version", "file", "record"],
   },
   check: {
     usage: "tug check [--base <ref>] [--json]",
-    summary: "Validate thin ledger integrity (rules 1-4, 6, 7 including fakes & decisions.jsonl)",
+    summary: "Validate the ledger and its history without running tests",
     examples: ["tug check", "tug check --base origin/main --json"],
-    options: [
-      { flag: "--base <ref>", description: "Git ref for removed-claim & append-only checks" },
-      { flag: "--json", description: "Emit CheckReport v1 JSON on stdout" },
-    ],
+    options: describeOptions("check"),
     exitCodes: { "0": "no errors", "1": "ledger errors found", "2": "usage error" },
     jsonKeys: ["version", "ok", "claims", "problems[]"],
   },
   guide: {
     usage: "tug guide [--format agents|skill|json] [--json]",
-    summary: "Print ready-to-paste onboarding guide for AI agents (AGENTS.md, SKILL.md, or JSON)",
+    summary: "Generate instructions for coding agents",
     examples: [
       "tug guide",
       "tug guide --format skill > .claude/skills/tugtest/SKILL.md",
       "tug guide --json",
     ],
-    options: [
-      { flag: "--format <agents|skill|json>", description: "Output format (default: agents)" },
-      { flag: "--json", description: "Shorthand for --format json" },
-    ],
+    options: describeOptions("guide"),
     exitCodes: { "0": "guide printed", "2": "usage error" },
     jsonKeys: ["version", "workflow[]", "rules[]", "commands[]"],
   },
   help: {
     usage: "tug help [<command>] [--json]",
-    summary: "Show top-level usage, subcommand help, or full machine-readable CLI schema",
-    examples: ["tug help", "tug help find", "tug help --json"],
-    options: [{ flag: "--json", description: "Emit full CLI schema v1 JSON on stdout" }],
+    summary: "Show usage or the JSON command schema",
+    examples: ["tug help", "tug help find", "tug help find --json", "tug help --json"],
+    options: describeOptions("help"),
     exitCodes: { "0": "help printed", "2": "unknown command" },
-    jsonKeys: ["version", "name", "cliVersion", "exitCodes", "workflow[]", "commands"],
+    jsonKeys: ["version", "name", "cliVersion", "exitCodes", "workflow[]", "groups[]", "commands"],
   },
 };
 
 export const COMMAND_NAMES = Object.keys(COMMANDS_SPEC) as CommandName[];
 
 export function isCommandName(v: string): v is CommandName {
-  return v in COMMANDS_SPEC;
+  return Object.hasOwn(COMMANDS_SPEC, v);
 }
 
 export function formatTopHelp(): string {
-  const cmdLines = COMMAND_NAMES.map(
-    (name) => `  ${name.padEnd(10)} ${COMMANDS_SPEC[name].summary}`,
-  );
-  const flowLines = WORKFLOW_STEPS.map((s) => `  ${s.step}. ${s.command}\n     ${s.purpose}`);
   return [
     "Usage: tug <command> [options]",
     "",
-    "Seam-verification CLI for TypeScript: catch test theater, break seams, and ratchet confidence.",
+    "Would your TypeScript tests catch a bug you already fixed?",
     "",
-    "Commands:",
-    ...cmdLines,
+    ...GROUPS.flatMap(({ title, commands }) => [
+      title,
+      ...commands.map((name) => `  ${name.padEnd(10)} ${COMMANDS_SPEC[name].summary}`),
+      "",
+    ]),
+    "Workflow: choose a starting point",
+    ...WORKFLOW_STEPS.slice(0, 2).map(({ task, command }) => `  ${task.padEnd(16)} ${command}`),
     "",
-    "Workflow:",
-    ...flowLines,
-    "",
-    "Global options:",
-    "  -h, --help      Show help (also works on every subcommand: `tug <command> --help`)",
-    "  -V, --version   Print CLI version",
-    "  --json          Structured version-1 JSON on stdout (including errors); logs stay on stderr",
-    "  -q, --quiet     Suppress progress logs on stderr (find, prove, guard)",
+    "Options: -h, --help    -V, --version    --json    -q, --quiet (find, prove, guard)",
     "",
     "Exit codes:",
     ...Object.entries(EXIT_CODES).map(([code, desc]) => `  ${code}  ${desc}`),
     "",
-    "Machine-readable schema: `tug help --json` | Agent onboarding: `tug guide --format skill`",
+    "tug help <command> for examples · tug help --json for the full schema",
   ].join("\n");
 }
 
@@ -292,19 +230,31 @@ export function formatCommandHelp(name: CommandName): string {
     "Examples:",
     ...spec.examples.map((e) => `  ${e}`),
     "",
-    "Options:",
-    ...spec.options.map((o) => `  ${o.flag.padEnd(28)} ${o.description}`),
-    "",
+    ...["Options", "Selection", "Baseline", "Execution", "Output"].flatMap((section) => {
+      const options = spec.options.filter((o) => o.group === section);
+      return options.length
+        ? [`${section}:`, ...options.map((o) => `  ${o.flag.padEnd(24)} ${o.description}`), ""]
+        : [];
+    }),
     "Exit codes:",
     ...Object.entries(spec.exitCodes).map(([code, desc]) => `  ${code}  ${desc}`),
   ];
   if (spec.jsonKeys) {
-    lines.push("", `JSON output (version 1): { ${spec.jsonKeys.join(", ")} }`);
+    lines.push("", "JSON fields (v1, varies by mode):");
+    let row = " ";
+    for (const key of spec.jsonKeys) {
+      if (row.length + key.length > 78) {
+        lines.push(row);
+        row = " ";
+      }
+      row += ` ${key}`;
+    }
+    lines.push(row);
   }
   return lines.join("\n");
 }
 
-export function helpSchemaJson(cliVersion: string) {
+export function helpSchemaJson(cliVersion: string, target?: CommandName) {
   return {
     version: 1 as const,
     name: "tug",
@@ -315,7 +265,8 @@ export function helpSchemaJson(cliVersion: string) {
     },
     exitCodes: EXIT_CODES,
     workflow: WORKFLOW_STEPS,
-    commands: COMMANDS_SPEC,
+    groups: GROUPS,
+    commands: target ? { [target]: COMMANDS_SPEC[target] } : COMMANDS_SPEC,
   };
 }
 

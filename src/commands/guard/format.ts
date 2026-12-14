@@ -49,6 +49,13 @@ export function formatGuard(r: GuardReport): string {
       `  ${sign[c.change]} ${pad(c.id, w)}${pad(move, 18)}${c.reasons.length ? "REGRESSION" : ""}`.trimEnd(),
     );
     for (const why of c.reasons) lines.push(`      ${why}`);
+    if (c.replay) {
+      const { target, tests, previousWitnesses } = c.replay;
+      lines.push(`      ${target} · ${tests.join(", ")}`);
+      if (previousWitnesses.length)
+        lines.push(`      Previously caught by: ${previousWitnesses.join(", ")}`);
+      lines.push(`      Recheck with tug prove ${c.id}`);
+    }
   }
   if (shown.length === 0) lines.push("  no changes");
   const added = r.changes.filter((c) => c.change === "new");
@@ -64,6 +71,18 @@ export function formatGuard(r: GuardReport): string {
     lines.push("", "Unheld claims (informational)");
     for (const [id, c] of waiting)
       lines.push(`  ${pad(id, w)}${MARK[c.state]}  ${c.result.reason ?? ""}`.trimEnd());
+  }
+  if (r.witnessLosses.length) {
+    lines.push("", "Review · historical edits still detected by a different set of tests");
+    for (const { id, lost, current } of r.witnessLosses)
+      lines.push(
+        `  ${id}`,
+        `    No longer failed: ${lost.join(", ")}`,
+        `    Now failing: ${current.join(", ")}`,
+      );
+    lines.push(
+      "Check for renamed tests or lost assertions. Try capture --split at the fix for compound edits.",
+    );
   }
   if (r.adapted.length) {
     lines.push("", "Historical edits matched after source changes");
@@ -88,7 +107,9 @@ export function formatGuard(r: GuardReport): string {
       ? "Blocking CI: required baseline is missing."
       : regressed
         ? `${regressed} regression(s). Blocking CI.`
-        : "No regressions.",
+        : r.witnessLosses.length
+          ? "No blocking regressions. Review changed test evidence above."
+          : "No regressions.",
   );
   return lines.join("\n");
 }

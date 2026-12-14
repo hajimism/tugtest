@@ -16,13 +16,13 @@ import { parseDuration, parseJobs, parseRunner } from "./core/args.ts";
 import { UsageError } from "./core/errors.ts";
 import { formatGuide, type GuideFormat } from "./core/guide.ts";
 import {
-  type CommandName,
   formatCommandHelp,
   formatTopHelp,
   helpSchemaJson,
   isCommandName,
   suggestCommand,
 } from "./core/help.ts";
+import { type CommandName, OPTIONS } from "./core/options.ts";
 
 const DEFAULT_JOBS = String(Math.max(1, Math.min(4, availableParallelism())));
 const root = process.cwd();
@@ -33,11 +33,7 @@ const logger = (quiet: boolean) => (quiet ? () => {} : (l: string) => console.er
 async function auditCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: {
-      diff: { type: "string" },
-      strict: { type: "boolean", default: false },
-      json: { type: "boolean", default: false },
-    },
+    options: OPTIONS.audit,
   });
   const r = await audit(root, {
     ...(values.diff !== undefined ? { diff: values.diff } : {}),
@@ -50,7 +46,7 @@ async function auditCommand(args: string[]): Promise<number> {
 async function checkCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: { base: { type: "string" }, json: { type: "boolean", default: false } },
+    options: OPTIONS.check,
   });
   const r = await check(root, values.base === undefined ? {} : { base: values.base });
   const ok = !r.problems.some((p) => p.level === "error");
@@ -66,19 +62,12 @@ async function proveCommand(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: {
-      json: { type: "boolean", default: false },
-      quiet: { type: "boolean", short: "q", default: false },
-      timeout: { type: "string", default: "120s" },
-      jobs: { type: "string", default: DEFAULT_JOBS },
-      runner: { type: "string", default: "auto" },
-      keep: { type: "boolean", default: false },
-    },
+    options: OPTIONS.prove,
   });
   const p = await runProveCommand(root, {
     names: positionals,
     timeoutMs: parseDuration(values.timeout),
-    jobs: parseJobs(values.jobs),
+    jobs: parseJobs(values.jobs ?? DEFAULT_JOBS),
     runner: parseRunner(values.runner),
     keep: values.keep,
     log: logger(values.quiet),
@@ -90,32 +79,19 @@ async function proveCommand(args: string[]): Promise<number> {
 async function guardCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: {
-      base: { type: "string" },
-      baseline: { type: "string", default: BASELINE },
-      out: { type: "string", default: GUARD_OUT },
-      "require-baseline": { type: "boolean", default: false },
-      incremental: { type: "string" },
-      all: { type: "boolean", default: false },
-      jobs: { type: "string", default: DEFAULT_JOBS },
-      runner: { type: "string", default: "auto" },
-      comment: { type: "string" },
-      json: { type: "boolean", default: false },
-      quiet: { type: "boolean", short: "q", default: false },
-      timeout: { type: "string", default: "120s" },
-    },
+    options: OPTIONS.guard,
   });
   if (values.incremental !== undefined && !values.incremental.trim())
     throw new UsageError("--incremental requires a nonempty environment key");
   const seed = process.env.TUG_SEED ?? process.env.CT_SEED;
   if (!seed && !values.quiet) console.error("tug guard: TUG_SEED not set; skipping holdout breaks");
   const r = await guard(root, {
-    baseline: values.baseline,
-    out: values.out,
+    baseline: values.baseline ?? BASELINE,
+    out: values.out ?? GUARD_OUT,
     all: values.all,
     ...(values.incremental ? { incremental: values.incremental } : {}),
     requireBaseline: values["require-baseline"],
-    jobs: parseJobs(values.jobs),
+    jobs: parseJobs(values.jobs ?? DEFAULT_JOBS),
     runner: parseRunner(values.runner),
     timeoutMs: parseDuration(values.timeout),
     log: logger(values.quiet),
@@ -135,11 +111,7 @@ async function guardCommand(args: string[]): Promise<number> {
 async function askCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: {
-      format: { type: "string", default: "chat" },
-      limit: { type: "string", default: "5" },
-      json: { type: "boolean", default: false },
-    },
+    options: OPTIONS.ask,
   });
   const limit = Number(values.limit);
   if (!Number.isInteger(limit) || limit < 1)
@@ -159,16 +131,10 @@ async function decideCommand(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: {
-      quote: { type: "string", default: "" },
-      text: { type: "string" },
-      by: { type: "string" },
-      via: { type: "string", default: "agent" },
-      json: { type: "boolean", default: false },
-    },
+    options: OPTIONS.decide,
   });
   const [target, answer] = positionals;
-  if (!target || !answer)
+  if (!target || !answer || positionals.length !== 2)
     throw new UsageError(
       'Usage: tug decide <question|claim> <spec|bug|ignore|rewrite|unsure> --quote "<words>"',
     );
@@ -193,10 +159,7 @@ async function decideCommand(args: string[]): Promise<number> {
 async function guideCommand(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: {
-      format: { type: "string", default: "agents" },
-      json: { type: "boolean", default: false },
-    },
+    options: OPTIONS.guide,
   });
   const fmt = values.json ? "json" : values.format;
   if (fmt !== "agents" && fmt !== "skill" && fmt !== "json")
@@ -209,24 +172,27 @@ async function helpCommand(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { json: { type: "boolean", default: false } },
+    options: OPTIONS.help,
   });
-  if (values.json) {
-    console.log(JSON.stringify(helpSchemaJson(pkg.version), null, 2));
-    return 0;
-  }
+  if (positionals.length > 1) throw new UsageError("Usage: tug help [<command>] [--json]");
   const target = positionals[0];
-  if (target === undefined) {
-    console.log(formatTopHelp());
-    return 0;
-  }
-  if (!isCommandName(target)) {
+  if (target !== undefined && !isCommandName(target)) {
     const suggestion = suggestCommand(target);
     const hint = suggestion ? ` Did you mean \`tug ${suggestion}\`?` : "";
     throw new UsageError(`unknown command "${target}".${hint}`);
   }
-  console.log(formatCommandHelp(target));
+  printHelp(values.json, target);
   return 0;
+}
+
+function printHelp(json: boolean, target?: CommandName) {
+  console.log(
+    json
+      ? JSON.stringify(helpSchemaJson(pkg.version, target), null, 2)
+      : target
+        ? formatCommandHelp(target)
+        : formatTopHelp(),
+  );
 }
 
 const COMMANDS: Record<CommandName, (args: string[]) => Promise<number>> = {
@@ -273,9 +239,11 @@ const [command, ...rest] = process.argv.slice(2);
 const jsonOut = wantsJson(rest);
 
 if (command === "--version" || command === "-V") {
-  console.log(pkg.version);
+  console.log(
+    jsonOut ? JSON.stringify({ version: 1, name: "tug", cliVersion: pkg.version }) : pkg.version,
+  );
 } else if (command === "--help" || command === "-h") {
-  console.log(formatTopHelp());
+  printHelp(jsonOut);
 } else if (command === undefined) {
   console.error(formatTopHelp());
   process.exit(2);
@@ -292,7 +260,7 @@ if (command === "--version" || command === "-V") {
   console.error(formatTopHelp());
   process.exit(2);
 } else if (isHelpFlag(rest)) {
-  console.log(formatCommandHelp(command));
+  printHelp(jsonOut, command);
 } else {
   COMMANDS[command](rest).then(
     (code) => {

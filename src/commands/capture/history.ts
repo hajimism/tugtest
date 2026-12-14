@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { scriptAt, walk } from "../../ast/script.ts";
 import { findSymbol, locateCode, parseSource, type SymbolSpan } from "../../ast/source.ts";
+import { splitInverse } from "../../ast/split.ts";
 import { parseTargetSpec } from "../../core/args.ts";
 import { UsageError } from "../../core/errors.ts";
 import { gitOrThrow, gitTry } from "../../infra/git.ts";
@@ -128,7 +129,17 @@ function select(
   const oldTest = modified.includes(test) ? blob(root, parent, test) : undefined;
   const { code, replacement } = inverse(file, fixed, span, before);
   const subject = gitOrThrow(root, ["show", "-s", "--format=%s", fix]).trim();
-  return { fix, parent, target: selected, test, oldTest, code, replacement, subject };
+  return {
+    fix,
+    parent,
+    target: selected,
+    test,
+    oldTest,
+    code,
+    replacement,
+    subject,
+    parts: splitInverse(file, fixed, span, before),
+  };
 }
 
 export function history(root: string, ref: string, target?: string, tests?: string) {

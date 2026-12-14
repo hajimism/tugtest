@@ -7,6 +7,7 @@ import { lineAt } from "../../core/text.ts";
 
 type AnalyzedTest = {
   name: string;
+  renameKey?: string;
   line: number;
   skipped: boolean;
   skipKind?: string;
@@ -277,6 +278,19 @@ export function analyzeTestFile(file: string, text: string): FileAnalysis {
           : { strongAssertions: 0, weakAssertions: 0, tautologies: 0, emptyCatches: 0 };
       tests.push({
         name: fullName,
+        ...(fn &&
+        isNode(args[0]) &&
+        title !== "<unnamed>" &&
+        !describes.includes("<unnamed>") &&
+        !isSkipped
+          ? {
+              renameKey: JSON.stringify([
+                describes,
+                text.slice(v.start, args[0].start),
+                text.slice(args[0].end, v.end),
+              ]),
+            }
+          : {}),
         line: lineAt(text, v.start),
         skipped: isSkipped,
         ...(info.skipKind ? { skipKind: info.skipKind } : {}),

@@ -1,0 +1,13 @@
+area: defects
+claims:
+  fix-e7de48af6090#12349a90b27d7a07:
+    text: An AssertionError whose expected value contains "timed out" still counts as an assertion
+    source: defect e7de48af6090f681107c458fd6a2a9231b94aa12
+    seams:
+      - in: "src/runtime/report.ts#failureKind"
+        code: "{\n  if (type === \"TimeoutError\") return \"timeout\";\n  if (type === \"AssertionError\") return \"assertion\";\n  if (TIMEOUT.test(message)) return \"timeout\";\n  if (ASSERTION.test(message)) return \"assertion\";\n  return \"exception\";\n}"
+        generate: false
+        breaks:
+          - "{\n  if (type === \"TimeoutError\" || TIMEOUT.test(message)) return \"timeout\";\n  if (type === \"AssertionError\" || ASSERTION.test(message)) return \"assertion\";\n  return \"exception\";\n}"
+    tests:
+      - "tests/run.test.ts"

@@ -38,6 +38,12 @@ type Change = {
   from?: ClaimState;
   to?: ClaimState;
   reasons: string[];
+  replay?: {
+    target: string;
+    tests: string[];
+    outcome: BreakResult["outcome"] | "mismatch" | "unavailable";
+    previousWitnesses: string[];
+  };
 };
 
 type Disclosed = DisclosedBreak;
@@ -52,6 +58,7 @@ export type GuardReport = {
   ledgerChanged: string[];
   changes: Change[];
   adapted: { id: string; mode: "structural" | "template" }[];
+  witnessLosses: { id: string; lost: string[]; current: string[] }[];
   disclosed: Disclosed[];
   reuse: { verified: number; reused: number; oldest?: string; reasons: Record<string, number> };
   testRuns: number;
@@ -131,6 +138,12 @@ export function computeChanges(params: {
           change: "regressed",
           ...(was ? { from: was.state } : {}),
           to: now.state,
+          replay: {
+            target: c.seams[0]?.in ?? "",
+            tests: c.tests.map((t) => t.raw),
+            outcome: mismatch ? "mismatch" : (edit?.outcome ?? "unavailable"),
+            previousWitnesses: [...(assertionNames(was) ?? [])].sort(),
+          },
           reasons: [`${label} ${c.source ?? c.id} · ${c.text ?? c.id} · ${reason}`],
         });
         continue;
@@ -203,4 +216,27 @@ export function extractDisclosed(claims: Claim[], after: Record<string, GuardCla
           });
   }
   return disclosed;
+}
+
+// A rename can look like a lost assertion. Report it for review without
+// treating a test name as a permanent contract. Never inspect holdouts here.
+function assertionNames(claim: GuardClaim | undefined) {
+  const edit = claim?.result.joins.flatMap((j) => j.breaks).find((b) => b.from === "ledger");
+  if (edit?.outcome !== "detected") return;
+  return new Set(edit.failures?.filter((f) => f.kind === "assertion").map((f) => f.test));
+}
+export function witnessLosses(
+  before: GuardFile["claims"],
+  after: GuardFile["claims"],
+): GuardReport["witnessLosses"] {
+  const losses: GuardReport["witnessLosses"] = [];
+  for (const [id, c] of Object.entries(after)) {
+    if (!isCaptured(id) || c.carried) continue;
+    const prior = assertionNames(before[id]),
+      current = assertionNames(c);
+    if (!prior?.size || !current?.size) continue;
+    const lost = [...prior].filter((name) => !current.has(name)).sort();
+    if (lost.length) losses.push({ id, lost, current: [...current].sort() });
+  }
+  return losses;
 }

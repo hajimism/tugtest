@@ -6,6 +6,15 @@ import { loadLedger } from "../../ledger/schema.ts";
 import { analyzeTestFile, type FileAnalysis } from "./analyze.ts";
 import type { AuditFinding } from "./rules.ts";
 
+// Mark duplicates on either side as ambiguous, including unchanged siblings.
+function uniqueCalls(tests: FileAnalysis["tests"]) {
+  const calls = new Map<string, string | null>();
+  for (const { name, renameKey: key } of tests) {
+    if (key) calls.set(key, calls.has(key) ? null : name);
+  }
+  return calls;
+}
+
 export async function auditDiff(
   root: string,
   ref: string,
@@ -40,9 +49,15 @@ export async function auditDiff(
     }
 
     const afterByName = new Map(after.tests.map((t) => [t.name, t]));
+    const oldCalls = uniqueCalls(before.tests),
+      newCalls = uniqueCalls(after.tests);
+    const oldNames = new Set(before.tests.map((t) => t.name));
     for (const prev of before.tests) {
       const cur = afterByName.get(prev.name);
       if (!cur) {
+        const key = prev.renameKey;
+        const renamed = key && oldCalls.get(key) === prev.name && newCalls.get(key);
+        if (renamed && !oldNames.has(renamed)) continue;
         findings.push({
           code: "A201",
           rule: "test-deleted",
@@ -50,7 +65,7 @@ export async function auditDiff(
           file: f,
           test: prev.name,
           message: `test removed since ${ref}`,
-          fix: "Restore the test instead of deleting it to pass CI.",
+          fix: "Check for a rename with other edits, or restore the missing test.",
         });
         continue;
       }

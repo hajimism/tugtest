@@ -273,3 +273,14 @@ test("find distinguishes unchecked transformations, assertions and incidental cr
   expect(second.out).toContain("2 detected, 0 undetermined");
   expect(second.out).toContain("color");
 });
+
+test("find keeps JSON for empty hotspot scans and inline ledger previews", () => {
+  const root = project(FILES, { commit: true });
+  const empty = ct(root, "find", "--hotspots", "--quiet", "--json");
+  expect(empty.code).toBe(0);
+  expect(JSON.parse(empty.out)).toMatchObject({ version: 1, targets: [], testRuns: 0 });
+  const preview = ct(root, "find", "src/record.ts#record", "--propose", "--json", "-q");
+  expect(preview.code).toBe(0);
+  expect(JSON.parse(preview.out).yaml).toContain("claims:");
+  expect(ct(root, "find", "--diff", "HEAD", "--runner", "unknown", "--json").code).toBe(2);
+});

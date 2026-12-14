@@ -1,51 +1,21 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseDuration, parseRunner } from "../../core/args.ts";
 import { UsageError } from "../../core/errors.ts";
+import { OPTIONS } from "../../core/options.ts";
 import type { RunnerOption } from "../../core/types.ts";
 import { verifyClaims } from "../../engine/verify.ts";
 import { makeCopy } from "../../infra/worktree.ts";
-import { captureKey, captureProblem } from "../../ledger/captured.ts";
-import { activeLedgerDir, type Claim, loadLedger, parseLedger } from "../../ledger/schema.ts";
+import type { Claim } from "../../ledger/schema.ts";
 import { failed } from "../../runtime/judge.ts";
 import { runTests } from "../../runtime/runner.ts";
 import { history, searchPlan } from "./history.ts";
+import { draft, ensureNew, runSplit, save } from "./split.ts";
 
 type Fix = ReturnType<typeof history>;
 type Options = { runner: RunnerOption; timeoutMs: number };
-
-function draft(root: string, h: Fix) {
-  const key = captureKey(h.fix, h.target, h.code, h.replacement);
-  const ledger = `${activeLedgerDir(root)}/${key.replace("#", "-")}.yaml`;
-  const q = JSON.stringify;
-  const yaml = `area: defects
-claims:
-  ${key}:
-    text: ${q(h.subject || h.target)}
-    source: defect ${h.fix}
-    seams:
-      - in: ${q(h.target)}
-        code: ${q(h.code)}
-        generate: false
-        breaks:
-          - ${q(h.replacement)}
-    tests:
-      - ${q(h.test)}
-`;
-  const parsed = parseLedger(yaml, ledger);
-  const claim = parsed.claims[0];
-  if (
-    !claim ||
-    captureProblem(claim) ||
-    parsed.problems.length ||
-    claim.seams[0]?.breaks[0] !== h.replacement ||
-    claim.seams[0]?.code !== h.code
-  )
-    throw new UsageError("Cannot encode the inverse in a ledger");
-  return { claim, ledger, yaml };
-}
 
 async function measure(root: string, claim: Claim, opts: Options, prior?: string) {
   const copy = makeCopy(root);
@@ -96,22 +66,26 @@ async function measure(root: string, claim: Claim, opts: Options, prior?: string
 export async function runCaptureCli(root: string, args: string[]) {
   const { values: v } = parseArgs({
     args,
-    options: {
-      fix: { type: "string", default: "HEAD" },
-      target: { type: "string" },
-      tests: { type: "string" },
-      auto: { type: "boolean" },
-      limit: { type: "string" },
-      write: { type: "boolean" },
-      json: { type: "boolean" },
-      runner: { type: "string", default: "auto" },
-      timeout: { type: "string", default: "120s" },
-    },
+    options: OPTIONS.capture,
   });
   const opts = { runner: parseRunner(v.runner), timeoutMs: parseDuration(v.timeout) };
   const limit = Number(v.limit ?? 4);
-  if ((v.limit !== undefined && !v.auto) || !Number.isSafeInteger(limit) || limit < 1)
-    throw new UsageError("--limit requires --auto and a positive integer");
+  if ((v.limit !== undefined && !v.auto && !v.split) || !Number.isSafeInteger(limit) || limit < 1)
+    throw new UsageError("--limit requires --auto or --split and a positive integer");
+  if (v.split) {
+    if (v.auto)
+      throw new UsageError(
+        "Use --split on one pair. Select --target and --tests instead of --auto.",
+      );
+    return runSplit(
+      root,
+      history(root, v.fix, v.target, v.tests),
+      limit,
+      !!v.write,
+      !!v.json,
+      (item) => evaluate(root, item, opts, false),
+    );
+  }
   const plan = v.auto ? searchPlan(root, v.fix, limit, v.target, v.tests) : undefined;
   const attempts = [];
   for (const item of plan?.items ?? []) {
@@ -127,6 +101,7 @@ export async function runCaptureCli(root: string, args: string[]) {
         truncated: plan.total > attempts.length,
         attempts: attempts.map(({ item, measured: m }) => ({
           target: item.target,
+          splitCount: item.parts.length,
           tests: item.test,
           before: m.before,
           after: m.now.outcome,
@@ -175,25 +150,11 @@ export async function runCaptureCli(root: string, args: string[]) {
   }
   const h = winners[0]?.item ?? history(root, v.fix, v.target, v.tests);
   const { claim, ledger, yaml } = draft(root, h);
-  const path = join(root, ledger);
-  if (v.write) {
-    if (lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink())
-      throw new UsageError("Ledger directory must not be a symlink");
-    const existing = await loadLedger(root);
-    if (
-      existsSync(path) ||
-      existing.claims.some((c) => c.id === claim.id) ||
-      existing.retired.some((c) => c.id === claim.id)
-    )
-      throw new UsageError(`Refusing to overwrite ${ledger}`);
-  }
+  if (v.write) await ensureNew(root, ledger, [claim.id]);
   const { previous, now, before, ok, testRuns } =
     winners[0]?.measured ?? (await evaluate(root, h, opts, false));
   const written = ok && !!v.write;
-  if (written) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, yaml, { flag: "wx" });
-  }
+  if (written) save(root, ledger, yaml);
   const report = {
     version: 1,
     ok,
@@ -201,6 +162,7 @@ export async function runCaptureCli(root: string, args: string[]) {
     fix: h.fix,
     parent: h.parent,
     target: h.target,
+    splitCount: h.parts.length,
     tests: h.test,
     before,
     improved: ok && before === "survived",
@@ -223,6 +185,10 @@ export async function runCaptureCli(root: string, args: string[]) {
     console.log(
       `${report.status}  ${h.target}  (${h.fix.slice(0, 12)})\n${h.test} · parent tests: ${before} · fix tests: ${now.outcome}`,
     );
+    if (h.parts.length)
+      console.log(
+        `  Combined edit: ${h.parts.length} changes. A single test can mask a miss. Review with tug capture --fix ${h.fix} --target ${h.target} --tests ${h.test} --split`,
+      );
     if (report.improved)
       console.log(
         "  The parent tests passed twice with the old code. The fix tests caught it twice.",

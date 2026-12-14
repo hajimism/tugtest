@@ -6,6 +6,18 @@
 
 `tugtest` (`tug`) is a TypeScript CLI that replays a bug fix from Git and checks whether the regression test still catches it on later PRs. For code without a known fix, use `tug find --diff origin/main` to explore changes your tests might miss.
 
+## Choose a command
+
+| Task | Command | Related command |
+| --- | --- | --- |
+| Protect a fix | `capture` replays a bug from Git and checks detection | `guard` checks saved defects and regressions in CI |
+| Explore a PR | `find` temporarily breaks changed code to reveal gaps | `audit` checks test and ledger edits statically |
+| Inspect saved claims | `check` validates ledger references and history | `prove` runs selected claims or the entire ledger |
+| Resolve intent | `ask` lists unresolved questions | `decide` records a human reply |
+| Get help | `help` explains commands and flags | `guide` generates agent instructions |
+
+Start with `tug capture --fix HEAD --auto` for a committed fix or `tug find --diff origin/main` for a PR. Use each command independently. A completed `find` scan exits 0 even when it finds gaps. `prove` requires every selected claim to hold. `guard` enforces historical replays and checks for losses against a baseline.
+
 ## Keep a regression test effective
 
 Run this temporary project from the tugtest checkout with Bun 1.4+ and Git.
@@ -41,6 +53,27 @@ tug guard
 - By default, guard replays saved defects every time, including the first CI run. You can update test bindings and descriptions. E108 flags a mismatch between the ID and recorded edit or source. If a refactor invalidates the anchor, retire the old claim with a reason and provide a replacement.
 - Multi-function reversals and automatic rename tracking are unsupported. See the [real fixes and negative control](acceptance/dek/README.md).
 
+### When one fix changes two behaviors
+
+Run `bun run demo:split`. One commit fixes free shipping at 100 and uppercases a currency code. Later, a test changes its input to 101. Restoring both bugs still fails the currency test, masking the missed boundary.
+
+| Replay | Input 100 | Input 101 |
+| --- | --- | --- |
+| Both edits together | Both tests fail | Only currency fails. Guard warns against a baseline |
+| Shipping alone | Shipping fails | Tests pass. Guard blocks |
+| Currency alone | Currency fails | Currency fails |
+
+```sh
+tug capture --fix HEAD --split --json
+tug capture --fix HEAD --split --write
+tug check && tug guard --all
+```
+
+- When a preview or an `--auto` attempt reports `splitCount` of two or more, select that same function and test file with `--split`. Zero means no supported split was found. Omit `--auto` for this step.
+- Only unique, disjoint binary/logical operator or literal value edits that together reconstruct the exact parent function qualify. Unsupported selections exit 2. Above the budget (four edits by default, configurable with `--limit`), exit 1 without running tests. Ordinary capture still replays the combined edit.
+- Review each inverse and failing test in `edits[]`. Any unconfirmed edit exits 1 without saving. When all verify, `--write` creates one new file with a separate claim per edit. Overall `improved` requires a measured gain on every edit. Check the intended behavior yourself.
+- Inspect `guard --json` for `witnessLosses[]` even on success. When a historical edit is still caught but a baseline assertion test name disappears, guard warns because a rename can look the same. Identical names can hide changes. On failed historical replays, use `changes[].replay` for the target, tests and previous witnesses, then recheck with `tug prove <id>`.
+
 ### Fixes touching several functions or tests
 
 `tug capture --auto` ranks changed function/test pairs by name and file hints and checks up to four pairs sequentially. It excludes common test and fixture directories from automatic function selection. Only a confirmed detection by the fix tests triggers the parent comparison. Adjust the pair budget with `--limit 8`. Timeouts apply per invocation.
@@ -75,11 +108,11 @@ The demo also replaces the calculation with a constant. That still passes becaus
 
 The [dek replay](acceptance/dek/replay.ts) compares two versions of a real test against the same fixed code. Bypassing the single-input transformation in `Bun.stripANSI(input).split(...)` survived with the parent tests. The added color diagnostic test caught it twice. This measures one known regression. See the [protocol](acceptance/dek/README.md).
 
-## Progressive Adoption (Zero Config -> Ratchet)
+## Command examples
 
-You do **not** need a YAML ledger to start. Adopt one layer at a time:
+You can run `audit` and `find` without a ledger.
 
-### Layer 0 — Instant Test-Integrity Gate (`<1s`, zero test execution)
+### Inspect test integrity with `audit`
 
 ```bash
 # Audit the whole test suite for test theater
@@ -93,7 +126,9 @@ Rules checked statically via `oxc-parser`:
 - Whole-repo (`A101`–`A106`): zero-assertion tests, weak-matcher-only (`toBeDefined` / `toBeTruthy` / `not.toThrow`), literal tautologies (`expect(true).toBe(true)`), empty `catch {}` blocks, `.skip`/`.only`/`.todo`, and self-mocking (`mock.module` / `vi.mock` / `jest.mock` on the module under test).
 - PR diff anti-tampering (`A201`–`A204`, error-level): deleted tests, newly skipped tests, weakened assertions, and ledger weakening (`generate: false` added or claim deleted without `retired:` reason).
 
-### Layer 1 — Zero-Config Seam Discovery (`tug find`)
+A201 accepts a title-only rename for an active inline test when the rest of the call matches uniquely in the same file and static describe path.
+
+### Explore test gaps with `find`
 
 ```bash
 # Pull on every seam touched in your current PR
@@ -114,7 +149,7 @@ tug find src/checkout.ts#submitOrder --propose --area checkout --propose-out tug
 2. Instruments an isolated temporary copy (your working tree is never touched) with dual file-sink + HTTP-sink probes so reach works across `Bun.spawn`, child processes, and browser-injected template scripts.
 3. Detects each test file's runner (`bun`, `vitest`, `jest`, or `playwright` — including mixed monorepos), maps which test files actually reach each seam, then breaks reached seams in parallel (`--jobs N`) and reports which breaks survive unnoticed. With `--propose` (or `--propose-out <file>`), drafts a valid `tug/<area>.yaml` ledger directly.
 
-### Layer 2 — Thin Ledger & Proof (`tug prove`, `tug check`)
+### Validate the ledger with `check` and replay claims with `prove`
 
 When you find a critical invariant you never want broken silently, pin it in `tug/<area>.yaml` (`confidence/*.yaml` and legacy `joins:` remain supported). **`tests:` is optional** — omit it and `tug prove` automatically resolves covering test files from runtime reach.
 
@@ -147,7 +182,7 @@ tug prove --jobs 4
 tug prove signup/validation#clear-on-fix
 ```
 
-### Layer 3 — CI Ratchet with Holdout Breaks (`tug guard` & GitHub Action)
+### Enforce regressions with `guard` and GitHub Actions
 
 Bootstrap on a default-branch push with `require-baseline: false` before enabling the setting below. Audit-only projects can set `guard: false`. The Action blocks loss of the last ledger when the base shows a ledger, a baseline exists or a baseline is required. Fetch the base and install project dependencies before running the Action.
 
@@ -189,7 +224,7 @@ Identical explicit test selections share a reach run. Each break still gets its 
 
 The [practical evaluation](acceptance/practical.md) covers automatic selection on real fixes and the cost of maintaining text anchors after formatting.
 
-### Layer 4 — Counterfactual Human Intent Loop (`tug ask`, `tug decide`)
+### Resolve human intent with `ask` and `decide`
 
 When a claim has `source: impl` (inferred from code) and breaking its seam goes unnoticed, `tug ask` turns it into a concrete counterfactual question (with code context and `git blame` owner):
 
@@ -207,6 +242,7 @@ Decisions are appended to `tug/decisions.jsonl` (enforced append-only by `tug ch
 ```bash
 # Discover every command, flag, workflow step, and exit code in one call
 tug help --json
+tug help find --json
 tug find --help
 
 # Suppress stderr progress logs to keep agent context clean
@@ -217,24 +253,10 @@ tug guide                                             # AGENTS.md / CLAUDE.md sn
 tug guide --format skill > .claude/skills/tugtest/SKILL.md
 ```
 
+Use `tug help --json` for the catalog. Both `tug help find --json` and `tug find --help --json` scope `commands` to `find`. The `groups` field organizes commands by task and `workflow` lists independent examples. Empty `find --hotspots --json` scans return `targets: []`. For scans with targets, `--propose --json` includes the draft in `yaml`. Omit `--json` for raw YAML.
+
 - **Strict stdout/stderr separation**: `--json` always prints pure `version: 1` JSON on stdout — including structured error envelopes (`{ version: 1, ok: false, error: { code, command, message, hint } }`) when arguments fail — while progress stays on stderr.
 - **Deterministic exit codes**: `0` passed/held, `1` findings/unheld/regression, `2` usage/invalid arguments (with `Did you mean` suggestions).
-
----
-
-## Commands Reference
-
-| Command | Purpose |
-| :--- | :--- |
-| `tug audit [--diff <ref>] [--strict] [--json]` | `<1s` static test-integrity & PR anti-tampering gate |
-| `tug find <file#symbol> \| --diff <ref> \| --hotspots [flags]` | Zero-config seam discovery, reach map, break scan, and `--propose` ledger drafting |
-| `tug prove [claim...] [--runner auto\|bun\|vitest\|jest\|playwright] [--jobs N] [-q] [--json]` | Reach + break + 2-run confirmation for ledger claims (`.tug/results.json`) |
-| `tug guard [--all] [--incremental <context>] [--base <ref>] [--baseline <file>] [--require-baseline] [--runner ...] [--comment <file>] [-q] [--json]` | CI ratchet + `TUG_SEED` holdout breaks + `.tug/disclosed.json` |
-| `tug check [--base <ref>] [--json]` | Ledger rules 1–4, 6, 7 (sources, seams, `order:`, fake contracts, retirements, append-only decisions) |
-| `tug ask [--format chat\|json] [--json] [--limit N]` | Counterfactual questions for unconfirmed / surviving claims |
-| `tug decide <id> <spec\|bug\|ignore\|rewrite\|unsure> --quote "<words>" [--json]` | Record human intent in append-only `tug/decisions.jsonl` |
-| `tug guide [--format agents\|skill\|json] [--json]` | Print ready-to-paste `AGENTS.md`, `SKILL.md`, or JSON onboarding guide |
-| `tug help [<command>] [--json]` | Show subcommand help or full machine-readable CLI schema v1 |
 
 ---
 

@@ -21,6 +21,7 @@ import {
   type GuardFile,
   type GuardReport,
   indexBaseline,
+  witnessLosses,
 } from "./ratchet.ts";
 
 export { formatComment, formatGuard } from "./format.ts";
@@ -256,6 +257,7 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
     adapted: Object.entries(result.claims).flatMap(([id, c]) =>
       c.result.joins.flatMap((j) => (j.adapted ? [{ id, mode: j.adapted }] : [])),
     ),
+    witnessLosses: witnessLosses(before, result.claims),
     disclosed,
     reuse,
     testRuns: proof.testRuns,
