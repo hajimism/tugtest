@@ -71,6 +71,7 @@ export type JoinState = "held" | "survived" | "unreached" | "undetermined";
 export type ClaimState = JoinState | "untested";
 
 export type JoinResult = {
+  adapted?: "structural" | "template";
   in: string;
   code: string;
   /** sha256 of the symbol's text when proved; a change means the claim needs proving again. */

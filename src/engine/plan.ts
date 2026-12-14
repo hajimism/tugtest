@@ -1,6 +1,7 @@
 // Seam resolution, probe placement, and break-job planning for the verification engine.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { locateCaptured } from "../ast/anchor.ts";
 import { generateBreaks, ledgerBreak, validity } from "../ast/breaks.ts";
 import { generateOrderBreaks, locateOrder } from "../ast/order.ts";
 import { placeProbes, type SinkTarget } from "../ast/probe.ts";
@@ -18,9 +19,11 @@ import type {
   Span,
   TestRef,
 } from "../core/types.ts";
+import { isCaptured } from "../ledger/captured.ts";
 import type { Claim, Seam } from "../ledger/schema.ts";
 
 export type ResolvedSeam = {
+  adapted?: "structural" | "template";
   seam: Seam;
   code: string;
   loc: Span;
@@ -48,7 +51,11 @@ export type ExtraBreaksFn = (
   symbolLoc: Span,
 ) => Break[];
 
-export function resolveSeam(root: string, j: Seam): Omit<ResolvedSeam, "probe"> | string {
+export function resolveSeam(
+  root: string,
+  j: Seam,
+  claimId: string,
+): Omit<ResolvedSeam, "probe"> | string {
   let text: string;
   try {
     text = readFileSync(join(root, j.file), "utf8");
@@ -57,13 +64,27 @@ export function resolveSeam(root: string, j: Seam): Omit<ResolvedSeam, "probe"> 
   }
   const s = findSymbol(parseSource(j.file, text), j.symbol);
   if (!s.ok) return `${j.in}: symbol missing or ambiguous (run \`tug check\`)`;
+  if (isCaptured(claimId) && (!s.symbol.fn || s.symbol.path !== j.symbol))
+    return `${j.in}: historical function changed owner or kind (run tug check)`;
   const symbolLoc: Span = { start: s.symbol.start, end: s.symbol.end };
   const symbolText = text.slice(s.symbol.start, s.symbol.end);
 
   if (j.code !== undefined) {
-    const loc = locateCode(text, s.symbol, j.code);
+    const loc = isCaptured(claimId)
+      ? locateCaptured(j.file, text, s.symbol, j.code, j.breaks[0])
+      : locateCode(text, s.symbol, j.code);
     if (!loc.ok) return `${j.in}: seam code missing or not unique (run \`tug check\`)`;
-    return { seam: j, code: j.code, loc, symbolLoc, symbolText };
+    const seam =
+      "replacement" in loc && typeof loc.replacement === "string"
+        ? { ...j, breaks: [loc.replacement] }
+        : j;
+    const adapted =
+      seam !== j
+        ? "template"
+        : text.slice(loc.start, loc.end) !== j.code
+          ? "structural"
+          : undefined;
+    return { seam, code: j.code, loc, symbolLoc, symbolText, ...(adapted ? { adapted } : {}) };
   }
   if (j.order !== undefined) {
     const ord = locateOrder(j.file, text, symbolLoc, j.order);
@@ -131,6 +152,7 @@ export function planBreakJobs(params: {
       const via = params.reached.get(x.probe) ?? new Set();
       const jr: JoinResult = {
         in: x.seam.in,
+        ...(x.adapted ? { adapted: x.adapted } : {}),
         code: x.code,
         symbolHash: sha256(x.symbolText),
         reached: via.size > 0,

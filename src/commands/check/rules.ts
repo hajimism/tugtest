@@ -1,10 +1,12 @@
 // Individual ledger integrity rules (rules 1-4, 6, and 7) for `tug check`.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { locateCaptured } from "../../ast/anchor.ts";
 import { locateOrder } from "../../ast/order.ts";
 import { findSymbol, locateCode, parseSource } from "../../ast/source.ts";
 import { UsageError } from "../../core/errors.ts";
 import { gitTry } from "../../infra/git.ts";
+import { isCaptured } from "../../ledger/captured.ts";
 import { ledgerAt } from "../../ledger/git-ledger.ts";
 import {
   activeLedgerDir,
@@ -96,6 +98,11 @@ export function checkSeamFound(
       `Update \`in:\` if renamed. Symbols in ${j.file}: ${near}${found.candidates.length > 12 ? ", ..." : ""}.`,
     );
   }
+  if (isCaptured(c.id) && (!found.symbol.fn || found.symbol.path !== j.symbol))
+    return p(
+      "historical function changed owner or kind",
+      "Review the new function before replacing this claim.",
+    );
   if (j.order !== undefined) {
     const ord = locateOrder(j.file, text, found.symbol, j.order);
     if (!ord.ok) {
@@ -107,8 +114,15 @@ export function checkSeamFound(
     if (j.code === undefined) return [];
   }
   if (j.code === undefined) return [];
-  const loc = locateCode(text, found.symbol, j.code);
+  const loc = isCaptured(c.id)
+    ? locateCaptured(j.file, text, found.symbol, j.code, j.breaks[0])
+    : locateCode(text, found.symbol, j.code);
   if (loc.ok) return [];
+  if (isCaptured(c.id))
+    return p(
+      `historical edit has ${loc.count} matching locations`,
+      "Review the original fix and retire the stale claim with a reason before replacing it. Keep the recorded edit intact.",
+    );
   const name = j.symbol.split(".").pop();
   if (loc.reason === "repeated")
     return p(

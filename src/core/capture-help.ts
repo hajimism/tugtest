@@ -1,13 +1,19 @@
 export const captureHelp = {
   usage:
-    "tug capture [--fix <commit>] [--target <file#symbol>] [--tests <file>] [--write] [--json]",
+    "tug capture [--fix <commit>] [--auto [--limit <n>]] [--target <file#symbol>] [--tests <file>] [--write] [--json]",
   summary: "Replay a fix with parent and fixed tests and preview a verified defect claim",
   examples: [
     "tug capture --fix HEAD",
+    "tug capture --auto --limit 4 --json",
     "tug capture --target src/price.ts#shipping --tests tests/price.test.ts --write",
   ],
   options: [
     { flag: "--fix <commit>", description: "Single-parent fix (default HEAD)" },
+    {
+      flag: "--auto",
+      description: "Verify ranked pairs. Saving requires one verified pair and a complete search.",
+    },
+    { flag: "--limit <n>", description: "Maximum pairs for --auto (default 4)" },
     { flag: "--target <file#symbol>", description: "Modified function in both revisions" },
     { flag: "--tests <file>", description: "One added or modified test file" },
     { flag: "--write", description: "Create a verified ledger without overwriting" },
@@ -17,7 +23,7 @@ export const captureHelp = {
   ],
   exitCodes: {
     "0": "verified",
-    "1": "unconfirmed or execution error",
+    "1": "unconfirmed, ambiguous, incomplete or execution error",
     "2": "invalid selection or output conflict",
   },
   jsonKeys: [
@@ -39,5 +45,6 @@ export const captureHelp = {
     "ledger",
     "written",
     "yaml?",
+    "search?",
   ],
 };

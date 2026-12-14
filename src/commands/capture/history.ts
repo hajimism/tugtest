@@ -63,7 +63,7 @@ function inverse(file: string, text: string, span: SymbolSpan, before: string) {
   return { code, replacement };
 }
 
-export function history(root: string, ref: string, target?: string, tests?: string) {
+function candidates(root: string, ref: string, target?: string, tests?: string) {
   const rev = gitTry(root, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
   if (!rev.ok) throw new UsageError(`Unknown fix commit: ${ref}`);
   const fix = rev.out.trim();
@@ -91,8 +91,8 @@ export function history(root: string, ref: string, target?: string, tests?: stri
       .filter((f) => SOURCE_FILE_PATTERN.test(f) && !/[#\r\n]/.test(f) && !f.includes(" > "));
   const modified = files("M");
   const choices = files("AM").filter((f) => TEST_FILE_PATTERN.test(f));
-  const test = tests ?? only(choices, "--tests");
-  if (!choices.includes(test))
+  const test = tests;
+  if (test !== undefined && !choices.includes(test))
     throw new UsageError(
       `--tests must name one added or modified test file: ${choices.join(", ")}`,
     );
@@ -100,12 +100,14 @@ export function history(root: string, ref: string, target?: string, tests?: stri
   const options = modified
     .filter((f) => !TEST_FILE_PATTERN.test(f) && (!source || source === f))
     .flatMap((f) => changed(root, fix, parent, f));
-  const selected =
-    target ??
-    only(
-      options.map((x) => x.target),
-      "--target",
-    );
+  return { fix, parent, modified, choices: tests ? [tests] : choices, options };
+}
+function select(
+  root: string,
+  { fix, parent, modified, options }: ReturnType<typeof candidates>,
+  selected: string,
+  test: string,
+) {
   const item = options.find((x) => x.target === selected);
   if (!item)
     throw new UsageError(
@@ -127,4 +129,67 @@ export function history(root: string, ref: string, target?: string, tests?: stri
   const { code, replacement } = inverse(file, fixed, span, before);
   const subject = gitOrThrow(root, ["show", "-s", "--format=%s", fix]).trim();
   return { fix, parent, target: selected, test, oldTest, code, replacement, subject };
+}
+
+export function history(root: string, ref: string, target?: string, tests?: string) {
+  const c = candidates(root, ref, target, tests);
+  const test = only(c.choices, "--tests");
+  return select(
+    root,
+    c,
+    target ??
+      only(
+        c.options.map((o) => o.target),
+        "--target",
+      ),
+    test,
+  );
+}
+export function searchPlan(
+  root: string,
+  ref: string,
+  limit: number,
+  target?: string,
+  tests?: string,
+) {
+  const c = candidates(root, ref, target, tests);
+  const eligible = c.options.filter((o) =>
+    target
+      ? o.target === target
+      : !/(^|\/)(?:tests?|__tests__|fixtures|__fixtures__|__mocks__)\//.test(o.file),
+  );
+  const total = eligible.length * c.choices.length;
+  if (!total)
+    throw new UsageError("No eligible changed function and test pair. Check --target and --tests.");
+  // Stable score buckets keep at most eight times the pair budget in memory.
+  const buckets = Array.from({ length: 8 }, () => [] as { target: string; test: string }[]);
+  for (const test of c.choices) {
+    const text = blob(root, c.fix, test);
+    const stem = test
+      .split("/")
+      .pop()
+      ?.replace(/[._](?:test|spec)\.[^.]+$/, "");
+    for (const o of eligible) {
+      const name = o.span.path.split(".").pop() ?? "";
+      const file = o.file
+        .split("/")
+        .pop()
+        ?.replace(/\.[^.]+$/, "");
+      const score =
+        Number(text.includes(name)) * 4 +
+        Number(file === stem) * 2 +
+        Number(Boolean(file && text.includes(`/${file}`)));
+      const bucket = buckets[score];
+      if (bucket && bucket.length < limit) bucket.push({ target: o.target, test });
+    }
+  }
+  return {
+    fix: c.fix,
+    total,
+    items: buckets
+      .reverse()
+      .flat()
+      .slice(0, limit)
+      .map((p) => select(root, c, p.target, p.test)),
+  };
 }

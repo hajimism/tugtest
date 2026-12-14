@@ -53,7 +53,7 @@ function fingerprint(
 ): { entry: string; joins: string[]; tests: Record<string, string> } {
   // Re-prove older cached results when the evidence policy or generated breaks change.
   const entry = sha256(
-    JSON.stringify({ evidenceVersion: 2, seams: c.seams, tests: c.tests.map((t) => t.raw) }),
+    JSON.stringify({ evidenceVersion: 3, seams: c.seams, tests: c.tests.map((t) => t.raw) }),
   );
   const joins = c.seams.map((j: Seam) => {
     const text = readFile(root, j.file);
@@ -253,6 +253,9 @@ export async function guard(root: string, opts: GuardOptions): Promise<GuardRepo
     ...(opts.base !== undefined ? { base: opts.base } : {}),
     ledgerChanged,
     changes,
+    adapted: Object.entries(result.claims).flatMap(([id, c]) =>
+      c.result.joins.flatMap((j) => (j.adapted ? [{ id, mode: j.adapted }] : [])),
+    ),
     disclosed,
     reuse,
     testRuns: proof.testRuns,

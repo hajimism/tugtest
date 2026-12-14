@@ -94,7 +94,7 @@ export async function verifyClaims(
       }
       const rs: ResolvedSeam[] = [];
       for (const j of c.seams) {
-        const r = resolveSeam(copy.root, j);
+        const r = resolveSeam(copy.root, j, c.id);
         if (typeof r === "string") {
           base.reason = r;
           break;

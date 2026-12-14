@@ -29,7 +29,7 @@ bun run demo:capture
 対象リポジトリのルートで実行します。以下の `tug` は、このリポジトリの `bun /path/to/tugtest/src/cli.ts` でも実行できます。過去のコードとテストが現在の環境で動くため、信頼できる履歴を使用してください。
 
 ```sh
-tug capture --fix HEAD
+tug capture --fix HEAD --auto
 tug capture --fix HEAD --target src/order.ts#shipping --tests tests/order.test.ts --write
 tug check && tug prove
 tug guard
@@ -40,6 +40,14 @@ tug guard
 - `--json` の `improved: true` は、修正後の実装で新旧テストが成功し、旧実装では旧テストが2回見逃し、新テストが2回検出した場合に限ります。親のテストが存在しない、到達しない、既に検出できていた場合は新テストの検証のみ成立します。通常実行の失敗や判定不能時には保存しません。
 - 既定では保存した回帰は初回から毎回 `guard` が再検証します。対象テストや説明は更新できます。復元するコードや出典と識別子の不一致は `E108` です。実装が変わって再現できない場合は、根拠を記録して古い主張を廃止し、代わりの検証を用意します。
 - 複数の関数を同時に戻す必要がある修正、自動的なリネーム追従には未対応です。[実際の修正を使った検証と失敗例](acceptance/dek/README.md)も参照してください。
+
+### 複数の関数やテストを含む修正
+
+`tug capture --auto` は関数名やファイル名で候補を並べ、既定で上位4組を順に検証します。テストやフィクスチャのディレクトリにある関数は自動選択から外します。修正後のテストが実際に検出できた組だけ、親のテストでも試します。候補数の上限は `--limit 8` などで変更できます。タイムアウトは各実行に適用されます。
+
+全候補を試して検証済みが1組だけの場合に限り、`--auto --write` で保存できます。`ambiguous` は複数組、`incomplete` は上限到達で未検証の候補があり、`unconfirmed` は検証済みが0組です。いずれも終了コード1で、書き込みません。`--json` の `search.attempts` で検出したテスト名と `improved` を確認し、`--target` や `--tests` で絞り込めます。`before: skipped` は親側の検証を省略したことを示します。
+
+保存済みの回帰は同じ関数内で一意に一致する構文を探します。空白や改行の変更に追従し、複数行テンプレートでは前後の行が一致する場合に限り、他の行の追記を残して修正を戻せます。`guard --json` の `adapted` に追従した項目が出ます。候補が重複する場合や対象が別関数に移った場合は確認が必要です。台帳は自動更新しません。
 
 ## テストが見逃す処理を探す
 
@@ -178,7 +186,7 @@ TUG_SEED="$CI_TUG_SEED" tug guard \
 - 初回と定期検証には `tug guard --all --incremental linux-bun-v1` を使います。信頼できるメインブランチで成功した `.tug/guard.json` を `.tug/baseline.json` として保存し、PR で復元して `--require-baseline` を付けます。Action はデフォルトブランチへの push で guard が成功した場合に基準を更新します。
 - `--json` の `reuse.verified` と `reuse.reused` は再検証件数と再利用件数、`reuse.reasons` は理由別の件数、`reuse.oldest` は再利用した中で判明している最古の検証日時です。[規模別の計測結果](acceptance/scale.md)も参照してください。
 
-[実用性の検証記録](acceptance/practical.md)には、実際の修正での自動選択率と、整形によって再現できなくなる例を記載しています。
+[実用性の検証記録](acceptance/practical.md)には、実際の修正20件での自動探索結果と、後の版での再現例を記載しています。
 
 ### Layer 4 — 反事実質問による人間意図ループ（`tug ask` / `tug decide`）
 

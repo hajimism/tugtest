@@ -11,7 +11,7 @@ import { captureKey, captureProblem } from "../../ledger/captured.ts";
 import { activeLedgerDir, type Claim, loadLedger, parseLedger } from "../../ledger/schema.ts";
 import { failed } from "../../runtime/judge.ts";
 import { runTests } from "../../runtime/runner.ts";
-import { history } from "./history.ts";
+import { history, searchPlan } from "./history.ts";
 
 type Fix = ReturnType<typeof history>;
 type Options = { runner: RunnerOption; timeoutMs: number };
@@ -100,6 +100,8 @@ export async function runCaptureCli(root: string, args: string[]) {
       fix: { type: "string", default: "HEAD" },
       target: { type: "string" },
       tests: { type: "string" },
+      auto: { type: "boolean" },
+      limit: { type: "string" },
       write: { type: "boolean" },
       json: { type: "boolean" },
       runner: { type: "string", default: "auto" },
@@ -107,7 +109,71 @@ export async function runCaptureCli(root: string, args: string[]) {
     },
   });
   const opts = { runner: parseRunner(v.runner), timeoutMs: parseDuration(v.timeout) };
-  const h = history(root, v.fix, v.target, v.tests);
+  const limit = Number(v.limit ?? 4);
+  if ((v.limit !== undefined && !v.auto) || !Number.isSafeInteger(limit) || limit < 1)
+    throw new UsageError("--limit requires --auto and a positive integer");
+  const plan = v.auto ? searchPlan(root, v.fix, limit, v.target, v.tests) : undefined;
+  const attempts = [];
+  for (const item of plan?.items ?? []) {
+    if (!v.json)
+      console.error(`[${attempts.length + 1}/${plan?.items.length}] ${item.target} · ${item.test}`);
+    const measured = await evaluate(root, item, opts, true);
+    attempts.push({ item, measured });
+  }
+  const winners = attempts.filter((a) => a.measured.ok);
+  const search = plan
+    ? {
+        total: plan.total,
+        truncated: plan.total > attempts.length,
+        attempts: attempts.map(({ item, measured: m }) => ({
+          target: item.target,
+          tests: item.test,
+          before: m.before,
+          after: m.now.outcome,
+          verified: m.ok,
+          improved: m.ok && m.before === "survived",
+          notes: [m.now.note, m.previous?.note].filter(Boolean),
+          witnesses: m.now.witnesses,
+          testRuns: m.testRuns,
+        })),
+      }
+    : undefined;
+  const runs = attempts.reduce((sum, a) => sum + a.measured.testRuns, 0);
+  if (search && plan) {
+    if (!v.json)
+      for (const row of search.attempts) {
+        console.log(
+          `${row.verified ? "verified" : "unconfirmed"}  --target ${row.target} --tests ${row.tests}  ${row.before} -> ${row.after}`,
+        );
+        for (const witness of row.witnesses) console.log(`  assertion: ${witness}`);
+        for (const note of row.notes) console.log(`  ${note}`);
+      }
+    if (search.truncated || winners.length !== 1) {
+      const status = search.truncated ? "incomplete" : winners.length ? "ambiguous" : "unconfirmed";
+      if (v.json)
+        console.log(
+          JSON.stringify(
+            {
+              version: 1,
+              fix: plan.fix,
+              ok: false,
+              status,
+              search,
+              written: false,
+              testRuns: runs,
+            },
+            null,
+            2,
+          ),
+        );
+      else
+        console.log(
+          `${status} · checked ${attempts.length}/${plan.total} pairs. No ledger written. Narrow with --target and --tests${search.truncated ? " or raise --limit" : ""}.`,
+        );
+      return 1;
+    }
+  }
+  const h = winners[0]?.item ?? history(root, v.fix, v.target, v.tests);
   const { claim, ledger, yaml } = draft(root, h);
   const path = join(root, ledger);
   if (v.write) {
@@ -121,12 +187,8 @@ export async function runCaptureCli(root: string, args: string[]) {
     )
       throw new UsageError(`Refusing to overwrite ${ledger}`);
   }
-  const previous =
-    h.oldTest === undefined ? undefined : await measure(root, claim, opts, h.oldTest);
-  const now = await measure(root, claim, opts);
-  const before = previous?.outcome ?? "absent";
-  const ok =
-    now.outcome === "detected" && ["absent", "survived", "detected", "unreached"].includes(before);
+  const { previous, now, before, ok, testRuns } =
+    winners[0]?.measured ?? (await evaluate(root, h, opts, false));
   const written = ok && !!v.write;
   if (written) {
     mkdirSync(dirname(path), { recursive: true });
@@ -149,7 +211,8 @@ export async function runCaptureCli(root: string, args: string[]) {
       previous?.note && `Parent tests: ${previous.note}`,
       now.note && `Fix tests: ${now.note}`,
     ].filter(Boolean),
-    testRuns: (previous?.runs ?? 0) + now.runs,
+    testRuns: search ? runs : testRuns,
+    ...(search ? { search } : {}),
     claim: claim.id,
     ledger,
     written,
@@ -179,4 +242,16 @@ export async function runCaptureCli(root: string, args: string[]) {
       );
   }
   return ok ? 0 : 1;
+}
+
+async function evaluate(root: string, h: Fix, opts: Options, auto: boolean) {
+  const { claim } = draft(root, h);
+  const now = await measure(root, claim, opts);
+  const skip = auto && now.outcome !== "detected";
+  const previous =
+    h.oldTest === undefined || skip ? undefined : await measure(root, claim, opts, h.oldTest);
+  const before = previous?.outcome ?? (skip ? "skipped" : "absent");
+  const ok =
+    now.outcome === "detected" && ["absent", "survived", "detected", "unreached"].includes(before);
+  return { previous, now, before, ok, testRuns: (previous?.runs ?? 0) + now.runs };
 }

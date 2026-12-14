@@ -9,6 +9,7 @@ import { gitOrThrow } from "../../src/infra/git.ts";
 
 const checkout = process.argv[2];
 assert(checkout, "Usage: bun acceptance/dek/selection.ts <local dek checkout>");
+const auto = process.argv.includes("--auto");
 const replay = process.argv.includes("--replay");
 function measure(fix: string) {
   const cwd = mkdtempSync(join(tmpdir(), "tug-measure-"));
@@ -25,11 +26,32 @@ function measure(fix: string) {
     const install = Bun.spawnSync([process.execPath, "install", "--frozen-lockfile"], { cwd });
     assert.equal(install.exitCode, 0, install.stderr.toString().slice(-500));
     const result = Bun.spawnSync(
-      [process.execPath, resolve(import.meta.dir, "../../src/cli.ts"), "capture", "--json"],
+      [
+        process.execPath,
+        resolve(import.meta.dir, "../../src/cli.ts"),
+        "capture",
+        "--json",
+        ...(auto ? ["--auto"] : []),
+      ],
       { cwd, env: { ...process.env, MISE_NODE_VERSION: "24.22.3", MISE_RUMDL_VERSION: "0.3.0" } },
     );
     if (!result.stdout.length) throw new Error(result.stderr.toString().slice(-500));
     const r = JSON.parse(result.stdout.toString());
+    if (auto)
+      return JSON.stringify({
+        status: r.status,
+        total: r.search?.total,
+        attempts: r.search?.attempts.map(
+          (a: {
+            verified: boolean;
+            before: string;
+            after: string;
+            target: string;
+            tests: string;
+          }) => [a.before, a.after, a.verified, a.target, a.tests],
+        ),
+        error: r.error?.message,
+      });
     return [r.before, r.after, r.status].join(" ");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -61,6 +83,14 @@ try {
     .split("\n");
   assert.equal(fixes.length, 20);
   for (const fix of fixes) {
+    if (auto) {
+      if (
+        !process.env.TUG_FIX_FILTER ||
+        new RegExp(process.env.TUG_FIX_FILTER).test(fix.slice(0, 7))
+      )
+        console.log(fix.slice(0, 7), measure(fix));
+      continue;
+    }
     const files = git(
       "diff",
       "--no-renames",

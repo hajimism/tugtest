@@ -65,6 +65,10 @@ export function formatGuard(r: GuardReport): string {
     for (const [id, c] of waiting)
       lines.push(`  ${pad(id, w)}${MARK[c.state]}  ${c.result.reason ?? ""}`.trimEnd());
   }
+  if (r.adapted.length) {
+    lines.push("", "Historical edits matched after source changes");
+    for (const entry of r.adapted) lines.push(`  ${entry.id} · ${entry.mode}`);
+  }
   if (r.ledgerChanged.length) {
     lines.push("", "Ledger files modified in this PR (review required)");
     for (const f of r.ledgerChanged) lines.push(`  ${f}`);

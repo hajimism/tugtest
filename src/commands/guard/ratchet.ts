@@ -51,6 +51,7 @@ export type GuardReport = {
   base?: string;
   ledgerChanged: string[];
   changes: Change[];
+  adapted: { id: string; mode: "structural" | "template" }[];
   disclosed: Disclosed[];
   reuse: { verified: number; reused: number; oldest?: string; reasons: Record<string, number> };
   testRuns: number;
