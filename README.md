@@ -1,34 +1,37 @@
-# tugtest (`tug`)
+# tugtest
 
-**Pull on the wiring between your code's parts and prove your tests actually notice when it snaps.**
+**Which calls could disappear while your tests still pass?**
 
 > **[日本語版 README (README.ja.md)](./README.ja.md)**
 
-An AI coding agent can turn your test suite green by weakening an assertion, mocking the module under test, or editing the wrong branch — and traditional coverage or unit mutation tools miss wiring bugs across CLI processes, HTTP calls, and browsers.
+`tugtest` (`tug`) is a TypeScript CLI that removes calls or forces branches in working copies and checks whether your tests notice. Start a review with `tug find --diff origin/main`. No ledger is required.
 
-**`tugtest`** (`tug`) is a seam-verification CLI for TypeScript (built on Bun and `oxc-parser`). Like an electrical *tug test*, it pulls on the **seams** where your parts connect — calls, dataflow transforms, branch guards, option forwarding, JSX props, and call ordering — and verifies that your tests genuinely notice when each seam breaks.
+Try it from a checkout with Bun 1.4+ and Git. The demo creates a temporary project and cleans it up.
 
----
+```sh
+bun install --frozen-lockfile
+bun run demo
+```
 
-## Why tugtest?
+A checkout test verifies the amount and the saved order. It passes even if you delete the email notification. Add one assertion, `expect(mail).toHaveBeenCalledWith(360)`, and run the same experiment again.
 
-| Failure mode | Line coverage | Unit mutation (Stryker) | **tugtest (`tug`)** |
-| :--- | :---: | :---: | :---: |
-| Test passes with zero / weak / tautological assertions | Misses | Partial (slow) | **`tug audit`** (`<1s`, AST-only) |
-| AI deletes a test, adds `.skip`, or loosens `toEqual` -> `toBeDefined` in a PR | Misses | Misses | **`tug audit --diff origin/main`** |
-| Test runs code inside a spawned CLI / browser / template script, never checks outcome | Shows covered | Cannot instrument across processes/browsers | **`tug find` / `tug prove`** (dual file + HTTP probes) |
-| Test passes locally against visible mutations, but breaks in CI on unseen faults | — | Same mutations locally & in CI | **`tug guard`** (CI holdout breaks seeded by `TUG_SEED`) |
-| Confidence silently degrades on a later PR (or turns into timeout/flakiness) | No ratchet | Threshold only | **`tug guard --require-baseline`** (per-claim ratchet) |
+| What changed | Ordinary tests | Delete the notification |
+| --- | --- | --- |
+| Original test | Pass | `survived` |
+| With the email assertion | Pass | `detected` twice |
 
-### Where `tugtest` fits alongside PBT and formal methods
+The demo also replaces the calculation with a constant. That still passes because the test uses only one quantity. Try another input or a property test for the arithmetic.
 
-Formal methods (TLA+, Quint, Alloy) and Property-Based Testing (PBT, e.g. `fast-check`) are great for the **1–15% core** where mathematical rigor pays off — complex state machines, concurrency, and pure calculation logic. Running them across an entire app is too heavy, and they still have a blind spot one layer outside: **the 80–90% of application code that simply wires parts together** (handlers, option forwarding, guards, call ordering, mocks).
+## Reading the evidence
 
-`tugtest` is designed to pair with them rather than replace them:
-- Keep **pure cores** separate from **I/O wiring** so pure logic is easy to PBT and wiring seams are sharp for `tug`.
-- Don't try to put every function in a ledger — use `tug audit` / `tug find --diff` day-to-day, and pin only critical paths, `--hotspots`, and real bugs (`source: defect`) in `tug/*.yaml` so once a bug is fixed, `tug guard` ratchets it shut permanently.
+- **survived** means a test reached the code and still passed with a specific edit. Decide whether the behavior matters before adding an assertion.
+- **unreached** means no successful probe recorded a hit in the selected tests. Check skipped files and test scope.
+- **detected** requires a reported assertion failure twice, with matching file, suite path, test name and failure kind for each non-timeout failure. The terminal shows an example witness. Inspect individual edits and failures with `--json`.
+- **undetermined** means the evidence was insufficient. A load failure or an exception alone cannot establish detection. Runner classification depends on reported types and messages.
 
----
+**Upgrading guard** triggers revalidation until you save a baseline under the new policy. A previously held claim can now block CI. Run `tug prove` and inspect the failing test before updating your baseline.
+
+The [dek replay](acceptance/dek/replay.ts) compares two versions of a real test against the same fixed code. Bypassing the single-input transformation in `Bun.stripANSI(input).split(...)` survived with the parent tests. The added color diagnostic test caught it twice. This measures one known regression. See the [protocol](acceptance/dek/README.md).
 
 ## Progressive Adoption (Zero Config -> Ratchet)
 
@@ -208,7 +211,7 @@ mise exec -- adrs doctor
 - `tug find` and `tug prove` detect silent seam survivals across calls, dataflow assignments, branch conditions, object properties, returns, JSX props, and call ordering (`order:`), with parallel isolated copies (`--jobs N`), `--tests` scoping, and `--propose` / `--propose-out` thin ledger drafting validated by `tug check`.
 - `tug guard` enforces per-claim regression ratchets (including closing the `held -> undetermined` loophole), deterministic `TUG_SEED` holdout breaks, `--require-baseline` fail-closed mode, and local reproduction of disclosed breaks via `.tug/disclosed.json`.
 - Composite GitHub Action (`action.yml`, `uses: hajimism/tugtest@main`) wires Bun setup, `tug audit --diff`, `.tug/baseline.json` caching, `tug check` + `tug guard` with `TUG_SEED`, and idempotent PR comment updates.
-- Real-world acceptance runs against `dek` (`b5db9910`, `acceptance/dek/`, 11/11 match against `truth.yaml`, 0 false holds) validated cross-process and Chromium browser reachability via template-string script probing.
+- Earlier acceptance runs under the previous detection policy against `dek` (`b5db9910`, `acceptance/dek/`, 11/11 match against `truth.yaml`, 0 false holds) validated cross-process and Chromium browser reachability via template-string script probing.
 
 ### Not yet implemented (Roadmap)
 - Public npm package publishing (`private: true` while the CLI stabilizes).

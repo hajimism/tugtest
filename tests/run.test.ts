@@ -339,3 +339,10 @@ if (out) {
     );
   });
 });
+
+test("a source excerpt in a stack trace is not assertion evidence", () => {
+  expect(failureKind("TypeError", "Cannot read x\n> 3 | expect(value.x).toBe(1)")).toBe(
+    "exception",
+  );
+  expect(failureKind("Error", "Oops\n  expect(value.x).toBe(1)")).toBe("exception");
+});

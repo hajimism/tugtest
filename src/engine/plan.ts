@@ -237,7 +237,8 @@ export function finalizeClaimStates(
     if (res.state === "undetermined" && res.reason === undefined) {
       const j = res.joins.find((x) => x.state === "undetermined");
       res.reason = j?.breaks.some((b) => b.outcome !== "invalid")
-        ? "some breaks could not be confirmed"
+        ? (j.breaks.find((b) => b.outcome !== "invalid" && b.outcome !== "detected" && b.note)
+            ?.note ?? "some breaks could not be confirmed")
         : "no valid breaks generated";
     }
   }

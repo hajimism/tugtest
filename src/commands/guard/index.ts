@@ -49,7 +49,10 @@ function fingerprint(
   root: string,
   c: Claim,
 ): { entry: string; joins: string[]; tests: Record<string, string> } {
-  const entry = sha256(JSON.stringify({ seams: c.seams, tests: c.tests.map((t) => t.raw) }));
+  // Re-prove older cached results when the evidence policy or generated breaks change.
+  const entry = sha256(
+    JSON.stringify({ evidenceVersion: 2, seams: c.seams, tests: c.tests.map((t) => t.raw) }),
+  );
   const joins = c.seams.map((j: Seam) => {
     const text = readFile(root, j.file);
     if (text === undefined) return "missing";

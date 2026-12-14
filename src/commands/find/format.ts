@@ -44,10 +44,17 @@ export function formatFind(r: FindResult): string {
           .map((b) => `${b.doing} passes`);
         detail = `reached by ${by} · ${surv.join("; ")}`;
       } else if (c.state === "undetermined") detail = c.note ?? "";
+      else {
+        const witness = c.breaks
+          .flatMap((b) => b.failures ?? [])
+          .find((f) => f.kind === "assertion");
+        if (witness) detail = `assertion in ${witness.test}`;
+      }
+      const location = `${t.in.slice(0, t.in.lastIndexOf("#"))}:${c.line}`;
+      detail = detail ? `${location} · ${detail}` : location;
       const head = `  ${pad(MARK[c.state], 16)}`;
       const code = c.code.length > 60 ? `${c.code.slice(0, 57)}…` : c.code;
-      if (detail === "") lines.push(`${head}${code}`);
-      else if (width(code) <= 30) lines.push(`${head}${pad(code, 32)}${detail}`);
+      if (width(code) <= 30) lines.push(`${head}${pad(code, 32)}${detail}`);
       else lines.push(`${head}${code}`, `${" ".repeat(18)}${detail}`);
     }
     lines.push("");
@@ -55,10 +62,10 @@ export function formatFind(r: FindResult): string {
   for (const f of r.failingFiles)
     lines.push(`! skipped test file that fails without breaks: ${f.file}`);
   const total = r.targets.reduce((n, t) => n + t.candidates.length, 0);
-  const s = Math.round(r.ms / 1000);
+  const elapsed = r.ms < 1000 ? `${r.ms}ms` : `${(r.ms / 1000).toFixed(1)}s`;
   lines.push(
     `${total} candidate(s): ${counts.unreached} unreached, ${counts.survived} survived, ${counts.detected} detected, ${counts.undetermined} undetermined`,
-    `${r.testFiles} test file(s), ${r.testRuns} test run(s), ${s}s`,
+    `${r.testFiles} test file(s), ${r.testRuns} test run(s), ${elapsed}`,
   );
   return lines.join("\n");
 }

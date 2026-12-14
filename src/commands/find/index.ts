@@ -260,7 +260,9 @@ export async function find(
           ? "detected"
           : "undetermined";
       if (p.result.state === "undetermined" && p.result.note === undefined)
-        p.result.note = valid.length ? "some breaks could not be confirmed" : "no valid breaks";
+        p.result.note =
+          valid.find((b) => b.outcome !== "detected" && b.note)?.note ??
+          (valid.length ? "some breaks could not be confirmed" : "no valid breaks");
     }
 
     return {

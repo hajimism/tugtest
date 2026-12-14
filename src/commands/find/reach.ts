@@ -108,40 +108,36 @@ export async function mapReachInParallel(params: {
   }
 }
 
-/** Runs reaching files fastest-first and stops on the first failing file (fail-fast). */
+/** Runs reaching files fastest-first and stops at the first assertion or infrastructure failure. */
 export async function runFailFast(
   runOn: RunOnFn,
   copyRoot: string,
   orderedFiles: string[],
 ): Promise<RunResult> {
   if (orderedFiles.length <= 1) return runOn(copyRoot, orderedFiles);
-  const allCases: RunResult["cases"] = [];
-  const allUnloaded: string[] = [];
+  let exception: RunResult | undefined;
   let totalMs = 0;
-  let lastTail = "";
+  const passed: RunResult["cases"] = [];
   for (const f of orderedFiles) {
     const r = await runOn(copyRoot, [f]);
     totalMs += r.ms;
-    lastTail = r.tail;
-    allCases.push(...r.cases);
-    allUnloaded.push(...r.unloaded);
-    if (failed(r)) {
-      return {
-        cases: allCases,
-        unloaded: allUnloaded,
-        exitCode: r.exitCode,
-        killed: r.killed,
-        ms: totalMs,
-        tail: lastTail,
-      };
+    if (!failed(r)) {
+      passed.push(...r.cases);
+      continue;
     }
+    const failures = failuresOf(r);
+    if (
+      !r.killed &&
+      !r.unloaded.length &&
+      failures.length &&
+      failures.every((x) => x.kind === "exception")
+    ) {
+      exception ??= r;
+      continue;
+    }
+    // Confirm just the decisive file. On retry it runs first, before any incidental crashes.
+    return { ...r, ms: totalMs };
   }
-  return {
-    cases: allCases,
-    unloaded: allUnloaded,
-    exitCode: 0,
-    killed: false,
-    ms: totalMs,
-    tail: lastTail,
-  };
+  if (exception) return { ...exception, ms: totalMs };
+  return { cases: passed, unloaded: [], exitCode: 0, killed: false, ms: totalMs, tail: "" };
 }

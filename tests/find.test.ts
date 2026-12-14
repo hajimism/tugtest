@@ -122,14 +122,14 @@ describe("tug find <file#symbol>", () => {
   test("a reached candidate whose breaks are all noticed is detected", () => {
     expect(at(9)?.state).toBe("detected");
     expect(at(17)?.state).toBe("detected");
-    expect(at(18)?.state).toBe("detected");
+    expect(at(18)?.state).toBe("undetermined"); // r.outDir throws before expect runs
   });
 
   test("the text lists unreached and survived candidates first", () => {
     const t = ct(root, "find", "src/record.ts#record");
     const lines = t.out.split("\n").filter((l) => /^ {2}[◌◍●?]/.test(l));
     const marks = lines.map((l) => l.trim()[0]);
-    expect(marks).toEqual(["◌", "◌", "◍", "◍", "◍", "◍", "●", "●", "●"]);
+    expect(marks).toEqual(["◌", "◌", "◍", "◍", "◍", "◍", "?", "●", "●"]);
     expect(t.out).toContain("src/record.ts#record");
     expect(t.out).toContain("no test reaches this");
     expect(t.out).toContain("reached by tests/record.test.ts");
@@ -248,4 +248,28 @@ describe("tug find --hotspots", () => {
     expect(list.out).toContain("src/other.ts#one");
     expect(list.out).not.toContain("#run");
   }, 60_000);
+});
+
+test("find distinguishes unchecked transformations, assertions and incidental crashes", () => {
+  const root = project(
+    {
+      "src/lines.ts":
+        'export function lines(raw:string){ return Bun.stripANSI(raw).split("\\n"); }',
+      "tests/lines.test.ts":
+        'import {expect,test} from "bun:test"; import {lines} from "../src/lines"; test("plain",()=>expect(lines("hi").length).toBe(1));',
+    },
+    { commit: true },
+  );
+  const scan = () => ct(root, "find", "src/lines.ts#lines", "-q");
+  const first = scan();
+  expect(first.out).toContain("bypassing Bun.stripANSI passes");
+  expect(first.out).toContain("exception without an assertion failure");
+  expect(first.out).toContain("src/lines.ts:1");
+  write(root, {
+    "tests/lines.test.ts":
+      'import {expect,test} from "bun:test"; import {lines} from "../src/lines"; test("color",()=>expect(lines("\\x1b[31mhi\\x1b[0m")).toEqual(["hi"]));',
+  });
+  const second = scan();
+  expect(second.out).toContain("2 detected, 0 undetermined");
+  expect(second.out).toContain("color");
 });

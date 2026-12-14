@@ -27,6 +27,7 @@ jobs:
       - run: bunx biome ci .
       - run: bun run typecheck
       - run: bun test
+      - run: bun run demo
 
   # Dogfood tugtest on its own seams and tests.
   dogfood:

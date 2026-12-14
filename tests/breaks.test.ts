@@ -170,3 +170,14 @@ describe("validity", () => {
     expect(validity("src/x.ts", text, ledgerBreak(loc, "if (!ok) {").edit)).toBeUndefined();
   });
 });
+
+test("bypasses a unary transformation before member access without changing precedence", () => {
+  const expr = "clean(flag ? raw : fallback).split(delim)";
+  expect(broken(`function f(){return ${expr};}`, "f", expr)).toContainEqual({
+    kind: "replace-call",
+    code: "(flag ? raw : fallback).split(delim)",
+  });
+  for (const code of ["clean(...args).x", "clean(a,b).x", "clean?.(a).x", "clean().x"]) {
+    expect(broken(`function f(){return ${code};}`, "f", code)).toEqual([]);
+  }
+});

@@ -57,7 +57,9 @@ describe("probeExpression", () => {
   });
 
   test("normalizes Windows backslashes so probe stays free of backslashes", () => {
-    const p = probeExpression(1, target("C:\\tmp\\hits"));
+    const build = () => probeExpression(1, target("C:\\tmp\\hits"));
+    expect(build).not.toThrow();
+    const p = build();
     expect(p).not.toMatch(/[`\\]|\$\{/);
     expect(p).toContain("C:/tmp/hits");
   });
@@ -140,4 +142,8 @@ describe("placeProbes", () => {
     const r = placeProbes("src/x.ts", text, [{ id: 1, loc: { start, end: start + 8 } }], target());
     expect(r.ok).toBe(false);
   });
+});
+
+test("rejects a backtick in the sink path", () => {
+  expect(() => probeExpression(7, target("/tmp/`hits"))).toThrow("forbidden characters");
 });

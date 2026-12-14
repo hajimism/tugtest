@@ -18,8 +18,9 @@
     "bun": ">=1.4.0"
   },
   "scripts": {
+    "demo": "bun acceptance/demo.ts",
     "test": "bun test",
-    "test:fast": "bun test tests/arch.test.ts tests/breaks.test.ts tests/hidden.test.ts tests/symbols.test.ts tests/probe.test.ts tests/ledger.test.ts tests/audit.test.ts tests/action.test.ts tests/cli.test.ts",
+    "test:fast": "bun test tests/evidence.test.ts tests/arch.test.ts tests/breaks.test.ts tests/hidden.test.ts tests/symbols.test.ts tests/probe.test.ts tests/ledger.test.ts tests/audit.test.ts tests/action.test.ts tests/cli.test.ts",
     "typecheck": "tsc --noEmit",
     "check": "biome check --write .",
     "verify": "bunx --bun biome ci . && bun --bun run typecheck && bun --bun run test:fast && bun src/cli.ts audit && bun src/cli.ts check"

@@ -34,8 +34,9 @@ function outcomeOf(
   baselineMs: number,
 ): { outcome: Judgement["outcome"]; note?: string } {
   if (r.killed) return { outcome: "timeout", note: "killed by timeout" };
-  if (r.cases.length === 0 && r.unloaded.length === 0)
-    return { outcome: "error", note: "no matching test ran" };
+  if (r.unloaded.length)
+    return { outcome: "error", note: `test file failed to load: ${r.unloaded.join(", ")}` };
+  if (r.cases.length === 0) return { outcome: "error", note: "no matching test ran" };
   const f = failuresOf(r);
   if (f.length === 0)
     return r.exitCode === 0
@@ -48,12 +49,13 @@ function outcomeOf(
   return { outcome: "detected" };
 }
 
-const signature = (f: Failure[]) =>
-  f
-    .filter((x) => x.kind !== "timeout")
-    .map((x) => x.test)
-    .sort()
-    .join("\n");
+const signature = (r: RunResult) =>
+  JSON.stringify(
+    r.cases
+      .filter((c) => c.status === "fail" && c.kind !== "timeout")
+      .map((c) => JSON.stringify([c.file, c.path, c.kind ?? "exception"]))
+      .sort(),
+  );
 
 /** Runs the tests with the break in place (`run`), and once more if they failed as they should. */
 export async function judge(run: () => Promise<RunResult>, baselineMs: number): Promise<Judgement> {
@@ -71,8 +73,15 @@ export async function judge(run: () => Promise<RunResult>, baselineMs: number): 
         outcome: o2.outcome === "survived" ? "unstable" : o2.outcome,
         note: `second run: ${o2.note ?? o2.outcome}`,
       };
-    else if (signature(failures) !== signature(f2))
-      o = { outcome: "unstable", note: "different tests failed across the two runs" };
+    else if (signature(first) !== signature(again))
+      o = { outcome: "unstable", note: "different tests or failure kinds across the two runs" };
+    else if (!failures.some((f) => f.kind === "assertion"))
+      o = {
+        outcome: "error",
+        note:
+          "exception without an assertion failure: " +
+          failures.find((f) => f.kind === "exception")?.test,
+      };
     if (o.outcome !== "detected") failures = f2;
   }
   return { ...o, failures, ms: first.ms, runs };

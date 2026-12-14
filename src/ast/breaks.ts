@@ -132,6 +132,30 @@ export function generateBreaks(
         if (e.type === "AssignmentExpression") add("delete-assignment", n, "", "deleting it");
       }
 
+      // A single-input transformation feeds a member access, e.g. clean(raw).split(",").
+      if (
+        n.type === "CallExpression" &&
+        parent?.type === "MemberExpression" &&
+        parent.object === n &&
+        !n.optional &&
+        Array.isArray(n.arguments) &&
+        n.arguments.length === 1 &&
+        isNode(n.arguments[0]) &&
+        n.arguments[0].type !== "SpreadElement" &&
+        !(opts.excludeArid && isAridCall(n))
+      ) {
+        const arg = n.arguments[0];
+        const input = s.text.slice(arg.start, arg.end);
+        add(
+          "replace-call",
+          n,
+          `(${input})`,
+          `bypassing ${oneLine(s.text.slice(n.start, (n.callee as Node).end))}`,
+          n,
+          isImported(n),
+        );
+      }
+
       // Dataflow seam: a value-returning call assigned to a variable (`const x = parse(raw)`).
       if (n.type === "VariableDeclarator" && isNode(n.init)) {
         const init = n.init;

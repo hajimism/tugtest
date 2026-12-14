@@ -26,7 +26,7 @@ export type RunResult = {
 };
 
 const TIMEOUT = /timed? ?out|timeout\b.*exceeded|exceeded.*timeout/i;
-const ASSERTION = /AssertionError|\bexpect\s*\(/;
+const ASSERTION = /^(?:Error:\s*)?(?:AssertionError\b|expect\s*\()/;
 
 export function failureKind(type: string, message: string): FailureKind {
   if (type === "TimeoutError" || TIMEOUT.test(message)) return "timeout";
