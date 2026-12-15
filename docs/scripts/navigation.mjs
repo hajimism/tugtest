@@ -1,0 +1,33 @@
+export const sections = [
+  ["Start here", "はじめに", "start", ["quickstart", "install"]],
+  [
+    "Agent workflows",
+    "エージェントの使い方",
+    "workflows",
+    ["setup", "fix-a-bug", "review", "strengthen", "ci", "intent"],
+  ],
+  ["Guides", "実践ガイド", "guides", ["capture", "split", "ledger", "action", "scale"]],
+  ["Concepts", "仕組みと考え方", "concepts", ["seams", "evidence", "ratchet"]],
+  [
+    "Reference",
+    "リファレンス",
+    "reference",
+    [
+      "capture",
+      "guard",
+      "find",
+      "audit",
+      "check",
+      "prove",
+      "ask",
+      "decide",
+      "help",
+      "guide",
+      "json",
+      "schema",
+      "diagnostics",
+      "runners",
+    ],
+  ],
+  ["Evidence & limits", "実証結果と限界", "evidence", ["results", "performance", "limits"]],
+];

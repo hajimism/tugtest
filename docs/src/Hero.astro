@@ -1,0 +1,342 @@
+---
+const { data } = Astro.locals.starlightRoute.entry;
+const ja = Astro.currentLocale === "ja";
+const t = (en: string, jp: string) => (ja ? jp : en);
+const base = "/tugtest/" + (ja ? "ja/" : "");
+const tasks = [
+  ["workflows/fix-a-bug", t("Verify a fix", "修正を検証する"), "capture", "guard"],
+  ["workflows/review", t("Review a PR", "PR をレビューする"), "find", "audit"],
+  ["guides/ledger", t("Save a claim", "主張を保存する"), "check", "prove"],
+  ["workflows/intent", t("Ask a human", "人に仕様を確認する"), "ask", "decide"],
+];
+---
+
+<section class="intro">
+  <div>
+    <div class="eyebrow">
+      <span></span>
+      {t("TypeScript test verification", "TypeScript のテスト検証")}
+    </div>
+    <h1 id="_top">{data.title}</h1>
+    <p>
+      {t(
+        "Replay a real bug, see which test catches it, and keep that check working across pull requests.",
+        "過去のバグを再現し、検出したテストを特定します。次の PR でも、そのテストが機能するか確認できます。",
+      )}
+    </p>
+    <div class="buttons">
+      <a href={base + "start/quickstart/"}>
+        {t("Try the demo", "デモを試す")} <span aria-hidden="true">→</span>
+      </a>
+      <a href={base + "workflows/setup/"}>{t("Set up your agent", "エージェントを設定")}</a>
+    </div>
+  </div>
+  <div class="experiment" data-pagefind-ignore>
+    <div class="bar">
+      <span>shipping.test.ts</span>
+      <small>{t("Simulation", "シミュレーション")}</small>
+    </div>
+    <div class="body">
+      <div class="diff">
+        <div>
+          <b>−</b> total <strong>&gt;</strong> 100
+        </div>
+        <div>
+          <b>+</b> total <strong>&gt;=</strong> 100
+        </div>
+      </div>
+      <div class="switch">
+        <span>{t("Test input", "テストの入力")}</span>
+        <div role="group" aria-label={t("Order total", "注文金額")}>
+          <button aria-pressed="true" data-value="100">
+            100
+          </button>
+          <button aria-pressed="false" data-value="101">
+            101
+          </button>
+        </div>
+      </div>
+      <div class="result" aria-live="polite">
+        <div class="assertion">
+          expect(shipping(<em>100</em>)).toBe(0)
+        </div>
+        <div class="out">
+          <span>{t("Fixed code", "修正後")}</span>
+          <b>✓ PASS</b>
+        </div>
+        <div class="out">
+          <span>{t("Bug restored", "バグを復元")}</span>
+          <b id="old">× FAIL</b>
+        </div>
+        <div class="verdict">
+          <strong id="outcome">● detected</strong>
+          <span id="why" data-missed={t("Both charge 0 at 101.", "101ならどちらも無料です。")}>
+            {t("The old code charges 5 at 100.", "元の実装では100で送料が5になります。")}
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<nav aria-label={t("Tasks", "目的別ガイド")}>
+  {tasks.map(([path, title, a, b]) => (
+    <a href={base + path + "/"}>
+      <strong>
+        {title}
+        <span aria-hidden="true">↗</span>
+      </strong>
+      <small>
+        {a} · {b}
+      </small>
+    </a>
+  ))}
+</nav>
+<script>
+  import "./experiment";
+</script>
+<style>
+  .intro {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 6%;
+    align-items: center;
+    padding: clamp(2rem, 6vw, 5rem) 0;
+  }
+  .eyebrow,
+  small,
+  .experiment {
+    font-family: ui-monospace, Menlo, monospace;
+  }
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    color: var(--sl-color-text-accent);
+    font-size: 0.82rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+  }
+  .eyebrow span {
+    width: 1.6rem;
+    border-top: 2px solid;
+  }
+  h1 {
+    font-size: clamp(2.5rem, 4.6vw, 4.1rem);
+    letter-spacing: -0.045em;
+    line-height: 1.07;
+    margin: 1.35rem 0;
+    text-wrap: balance;
+  }
+  h1:lang(ja) {
+    font-size: clamp(2.1rem, 3.6vw, 3.25rem);
+    letter-spacing: -0.04em;
+    line-height: 1.38;
+    line-break: strict;
+    word-break: auto-phrase;
+  }
+  p {
+    font-size: 1.12rem;
+    line-height: 1.75;
+    max-width: 43ch;
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2rem;
+  }
+  a {
+    color: var(--sl-color-white);
+    text-decoration: none;
+  }
+  .buttons a {
+    border: 1px solid var(--sl-color-gray-5);
+    padding: 0.75rem 1.15rem;
+    border-radius: 0.55rem;
+    font-weight: 650;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .buttons a:first-child {
+    background: var(--sl-color-accent-high);
+    color: var(--sl-color-bg);
+    border-color: transparent;
+  }
+  a:hover {
+    box-shadow: 0 0 0 2px var(--sl-color-accent);
+  }
+  .experiment {
+    background: #102822;
+    color: #f4fff8;
+    border-radius: 1.1rem;
+    box-shadow: 0 16px 40px #123f3017;
+    border: 1px solid #345449;
+    overflow: hidden;
+    font-size: 0.95rem;
+    line-height: 1.6;
+  }
+  .bar,
+  .switch,
+  .out,
+  .verdict,
+  nav strong {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .bar {
+    padding: 0.95rem 1.5rem;
+    background: #19382f;
+    color: #d6e9df;
+    font-size: 0.83rem;
+  }
+  .bar small {
+    color: #b1cec0;
+  }
+  .body {
+    padding: 1.45rem 1.6rem;
+  }
+  .diff {
+    font-size: 1.08rem;
+    display: grid;
+    gap: 4px;
+  }
+  .diff div {
+    padding: 0.3rem 0.8rem;
+    color: #ffbbab;
+    background: #392e29;
+    border-radius: 5px;
+  }
+  .diff div + div {
+    background: #1a4335;
+    color: #a4f8bf;
+  }
+  .diff b {
+    margin-right: 1rem;
+  }
+  .switch {
+    margin: 1.2rem 0 0.7rem;
+    color: #c1d9ce;
+  }
+  .switch > div {
+    display: flex;
+    gap: 0.35rem;
+  }
+  button {
+    border-radius: 6px;
+    padding: 0.35rem 0.95rem;
+    cursor: pointer;
+    font: inherit;
+    background: transparent;
+    border: 1px solid #608176;
+    color: white;
+  }
+  button[aria-pressed="true"] {
+    background: #adf7bf;
+    color: #102822;
+    border-color: #adf7bf;
+    font-weight: bold;
+  }
+  button:hover {
+    border-color: white;
+  }
+  .assertion {
+    margin: 1rem 0;
+    overflow-wrap: anywhere;
+  }
+  em {
+    font-style: normal;
+    color: #a4f8bf;
+  }
+  .out {
+    font-size: 0.87rem;
+    margin: 0.35rem 0;
+    color: #c1d9ce;
+  }
+  .out b,
+  .verdict strong,
+  .missed #old {
+    color: #a4f8bf;
+  }
+  #old {
+    color: #ffbbab;
+  }
+  .verdict {
+    border-top: 1px solid #365148;
+    margin-top: 1.15rem;
+    padding-top: 1rem;
+    flex-wrap: wrap;
+  }
+  #why {
+    font: 0.85rem/1.6 var(--sl-font);
+    color: #daeae2;
+  }
+  .missed strong {
+    color: #ffd593;
+  }
+  nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1rem;
+    margin-bottom: 4rem;
+  }
+  nav a {
+    padding: 1.2rem 1.35rem;
+    border-radius: 0.8rem;
+    border: 1px solid var(--sl-color-hairline-shade);
+    background: var(--sl-color-bg-sidebar);
+  }
+  nav strong span,
+  nav small {
+    color: var(--sl-color-text-accent);
+  }
+  nav small {
+    display: block;
+    margin-top: 0.55rem;
+  }
+  @media (max-width: 58rem) {
+    .intro {
+      grid-template-columns: 1fr;
+      gap: 2rem;
+    }
+    .intro,
+    nav {
+      max-width: 38rem;
+      margin-inline: auto;
+    }
+    nav {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  @media (max-width: 32rem) {
+    .intro {
+      padding-top: 1rem;
+    }
+    .body,
+    .bar {
+      padding: 1rem;
+    }
+    .experiment {
+      font-size: 0.85rem;
+    }
+    .buttons a {
+      padding: 0.7rem;
+      font-size: 0.9rem;
+      gap: 0.35rem;
+    }
+    nav {
+      grid-template-columns: 1fr;
+      gap: 0.6rem;
+      margin-bottom: 2rem;
+    }
+    nav a {
+      padding: 1rem;
+    }
+    h1:lang(ja) {
+      font-size: 1.96rem;
+    }
+  }
+</style>

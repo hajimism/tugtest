@@ -1,0 +1,60 @@
+:root {
+  --sl-color-accent-low: #123b31;
+  --sl-color-accent: #47d8a5;
+  --sl-color-accent-high: #a2f0c8;
+  --sl-color-bg: #101917;
+  --sl-color-bg-nav: #111d1a;
+  --sl-color-bg-sidebar: #101917;
+  --sl-color-hairline-shade: #283931;
+  --sl-font: Inter, system-ui, "Hiragino Sans", sans-serif;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #d8f6e7;
+  --sl-color-accent: #00694e;
+  --sl-color-accent-high: #004b37;
+  --sl-color-bg: #fdfefa;
+  --sl-color-bg-nav: #fdfefa;
+  --sl-color-bg-sidebar: #f7faf5;
+  --sl-color-hairline-shade: #dee7de;
+}
+.site-title {
+  letter-spacing: -0.05em;
+  color: var(--sl-color-white);
+  font-weight: 750;
+}
+.site-title img {
+  height: 2rem;
+  width: 2rem;
+}
+.sl-markdown-content {
+  line-height: 1.78;
+}
+.sl-markdown-content:lang(ja) {
+  line-height: 1.95;
+}
+.sl-markdown-content th {
+  white-space: nowrap;
+}
+.sl-markdown-content .expressive-code {
+  margin-block: 1.4rem;
+}
+:root:not([data-has-sidebar]) .sl-container {
+  max-width: 72rem;
+}
+.site-title {
+  gap: 0.65rem;
+}
+@media (max-width: 49.99rem) {
+  :root:not([data-has-sidebar]) header .right-group {
+    display: flex;
+  }
+  :root:not([data-has-sidebar]) header .right-group > :not(starlight-lang-select) {
+    display: none;
+  }
+  :root:not([data-has-sidebar]) header .title-wrapper {
+    margin-right: auto;
+  }
+  :root:not([data-has-sidebar]) header .header {
+    gap: 0.4rem;
+  }
+}

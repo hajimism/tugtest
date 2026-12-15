@@ -2,10 +2,12 @@
 
 Seam-verification CLI for TypeScript: it pulls on the seams where a project's parts connect, catches test theater and PR tampering statically, finds where no test notices a broken seam, and ratchets proven confidence in CI. Written in TypeScript on Bun, run as `tug` (`tugtest`).
 
-`README.md` (English primary) and `README.ja.md` (Japanese) are the spec. Keep what is verified separate from what is on the roadmap.
+The product spec lives in `docs/pages/` (English primary), `docs/pages/ja/` (Japanese) and the generated CLI reference. The READMEs are short entry points. Keep what is verified separate from what is on the roadmap.
 
 ## Built so far
 
+- `tug capture`: preview historical fixes, search function/test pairs with `--auto`, verify individual edits with `--split`, and save verified claims with `--write`.
+- `tug help --json` and `tug guide`: command metadata and instructions for agents.
 - `tug audit`: `<1s` static test-integrity & PR diff anti-tampering gate (`A101`–`A106`, `A201`–`A204`, `--diff`, `--strict`, `--json`).
 - `tug find <file#symbol> | --diff <ref> | --hotspots`: zero-config seam candidates (with arid-log exclusion & module-boundary tagging), reach map by test file, parallel seam breaks, `--tests` scoping, `--runner`, and `--propose` / `--propose-out` thin ledger drafting.
 - `tug prove`: reach, break (calls, dataflow, conditions, properties, returns, JSX props, `order:` swaps, ledger breaks, and locally persisted disclosed breaks from `.tug/disclosed.json`), 2-run confirmation, multi-runner execution (`--runner auto|bun|vitest|jest|playwright`), parallel worker copies (`--jobs`), runtime test auto-resolution when `tests:` is omitted, `--json`, and `.tug/results.json`.
@@ -32,12 +34,12 @@ Seam-verification CLI for TypeScript: it pulls on the seams where a project's pa
 
 ## Rules
 
-- **Test first.** Write the failing test, then the code. A behaviour the README describes is done when a test shows it.
-- **The README is the spec.** If the code and the README disagree, say which one is wrong; change the README in the same commit as the code when the design moves.
-- **Only claim what was shown.** Keep verified behavior separate from roadmap items in `README.md` and `README.ja.md`.
+- **Test first.** Write the failing test, then the code. A behaviour the documentation describes is done when a test shows it.
+- **Keep the spec current.** If code and docs disagree, identify which is wrong. Update both languages in the same commit as behavior changes. See `docs/README.md` for generated files and translation checks.
+- **Only claim what was shown.** Keep verified behavior separate from roadmap items throughout the site and READMEs.
 - **Commits are Conventional Commits**, `!` for a breaking change.
 - **Decisions go in `adr/`**: the command and its flags, `--json` shapes, the ledger's fields, the config, runtimes and dependencies, and anything breaking. Write one with `mise exec -- adrs new "Title"`, fill every section, and run `mise exec -- adrs doctor`. Never rewrite an accepted record; supersede it.
 
 ## Before you report work as done
 
-Run what CI runs: `bunx biome ci .` (or `bunx --bun biome ci .`), `bun run typecheck` (or `bun --bun run typecheck`), `bun test`, and `mise exec -- adrs doctor`.
+Run what CI runs: `bunx biome ci .` (or `bunx --bun biome ci .`), `bun run typecheck` (or `bun --bun run typecheck`), `bun test`, and `mise exec -- adrs doctor`. For documentation and CLI help changes also run `cd docs && bun install --frozen-lockfile && bun run build`.
