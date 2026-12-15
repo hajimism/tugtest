@@ -30,10 +30,28 @@ jobs:
 
 1. Run on a trusted push to the default branch. A successful guard promotes its result to the baseline cache.
 2. After that first success, set `require-baseline: true`. A missing or corrupt baseline now fails the check. Fetch the comparison history. Losing the last ledger blocks the Action when the base shows one, a baseline exists or one is required.
-3. For static audit alone set `guard: false`. For a PR comment enable `comment` and give the job permission to write PR comments where supported. Fork PRs may have read-only tokens. Supply `seed` from `secrets.TUG_SEED` only for trusted runs. Without a seed the holdout is skipped.
 
-## Inputs and outputs
+## Optional checks
 
-`base` defaults to the PR base on origin or `origin/main`. `baseline` defaults to `.tug/baseline.json`. `working-directory` is the project root (default `.`). Defaults are `audit: true`, `audit-strict: false`, `guard: true`, `comment: true`, `runner: auto`, `jobs: 4` and `bun-version: 1.4.4`. See [incremental-context](/tugtest/guides/scale/) for optional reuse.
+For static audit alone set `guard: false`.
+
+For a PR comment enable `comment` and give the job permission to write PR comments where supported. Fork PRs may have read-only tokens.
+
+Supply `seed` from `secrets.TUG_SEED` only for trusted runs. Without a seed the holdout is skipped.
+
+## Input defaults
+
+| Input | Default |
+| --- | --- |
+| `base` | PR base on origin or `origin/main` |
+| `baseline` | `.tug/baseline.json` |
+| `working-directory` | `.` (project root) |
+| `runner` / `jobs` | `auto` / `4` |
+| `bun-version` | `1.4.4` |
+| `audit`, `guard`, `comment` | `true` |
+| `audit-strict`, `require-baseline` | `false` |
+| `seed`, [incremental-context](/tugtest/guides/scale/) | Unset |
+
+## Outputs
 
 Read `audit-ok` and `guard-ok` as true, false or skipped. `comment-file` points to the generated report when available. See [action.yml](https://github.com/hajimism/tugtest/blob/main/action.yml) and [manual CI](/tugtest/concepts/ratchet/).

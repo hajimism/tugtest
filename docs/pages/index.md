@@ -1,11 +1,11 @@
 # Would your tests catch the bug you just fixed?
 
-tugtest checks TypeScript tests by bringing back a specific bug in a temporary copy. It records which assertion noticed and can repeat the experiment on later PRs.
+## Try it with your agent
 
-## Choose a task
+> Check whether the last fix has a regression test that actually catches the bug. Show me the edit you restored and the failing assertion. Preview only.
 
-- [Try the free shipping example](/tugtest/start/quickstart/) with Git and Bun.
-- [Set up an agent](/tugtest/workflows/setup/) or [verify a fix](/tugtest/workflows/fix-a-bug/) with `capture`.
-- [Review a PR](/tugtest/workflows/review/) with `find` and `audit`. No ledger needed.
-- [Protect a fix in CI](/tugtest/guides/action/) or [investigate a failed check](/tugtest/workflows/ci/).
-- [Read the JSON contract](/tugtest/reference/json/) and [explore the evidence](/tugtest/evidence/results/).
+Start with [the shipping demo](/tugtest/start/quickstart/) or [set up your agent](/tugtest/workflows/setup/). For a trusted checkout, follow the [fix workflow](/tugtest/workflows/fix-a-bug/) and use [the JSON fields](/tugtest/reference/json/) to decide what the evidence supports.
+
+## Going further
+
+[Command index](/tugtest/reference/commands/) · [GitHub Actions](/tugtest/guides/action/) · [Real-world evidence](/tugtest/evidence/results/) · [Limitations](/tugtest/evidence/limits/)

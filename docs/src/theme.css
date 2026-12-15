@@ -6,43 +6,16 @@
   --sl-color-bg-nav: #111d1a;
   --sl-color-bg-sidebar: #101917;
   --sl-color-hairline-shade: #283931;
-  --sl-font: Inter, system-ui, "Hiragino Sans", sans-serif;
-}
-:root[data-theme="light"] {
-  --sl-color-accent-low: #d8f6e7;
-  --sl-color-accent: #00694e;
-  --sl-color-accent-high: #004b37;
-  --sl-color-bg: #fdfefa;
-  --sl-color-bg-nav: #fdfefa;
-  --sl-color-bg-sidebar: #f7faf5;
-  --sl-color-hairline-shade: #dee7de;
 }
 .site-title {
   letter-spacing: -0.05em;
   color: var(--sl-color-white);
   font-weight: 750;
+  gap: 0.65rem;
 }
 .site-title img {
   height: 2rem;
   width: 2rem;
-}
-.sl-markdown-content {
-  line-height: 1.78;
-}
-.sl-markdown-content:lang(ja) {
-  line-height: 1.95;
-}
-.sl-markdown-content th {
-  white-space: nowrap;
-}
-.sl-markdown-content .expressive-code {
-  margin-block: 1.4rem;
-}
-:root:not([data-has-sidebar]) .sl-container {
-  max-width: 72rem;
-}
-.site-title {
-  gap: 0.65rem;
 }
 @media (max-width: 49.99rem) {
   :root:not([data-has-sidebar]) header .right-group {
@@ -56,5 +29,218 @@
   }
   :root:not([data-has-sidebar]) header .header {
     gap: 0.4rem;
+  }
+}
+:root {
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --serif: Georgia, "Times New Roman", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+  --sl-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  --sl-font-mono: var(--mono);
+  --tint: #172a25;
+  --edge: #344e45;
+  --sl-color-hairline: var(--edge);
+  --sl-color-hairline-light: var(--edge);
+  --sl-content-width: 44rem;
+  --sl-sidebar-width: 17.5rem;
+  --sl-nav-height: 4.4rem;
+}
+:root[data-theme="light"] {
+  --sl-color-accent: #00694e;
+  --sl-color-white: #112f2a;
+  --sl-color-text: #344840;
+  --sl-color-bg: #fcfaf4;
+  --sl-color-bg-nav: #fcfaf4;
+  --sl-color-bg-sidebar: #f7f6ef;
+  --sl-color-accent-high: #095947;
+  --sl-color-accent-low: #dceee4;
+  --sl-color-text-accent: #12624d;
+  --edge: #d4dbd1;
+  --tint: #eef2e9;
+  --sl-color-hairline-shade: var(--edge);
+}
+:root:not([data-has-sidebar]) .sl-container {
+  max-width: 73rem;
+  margin-inline: auto;
+}
+:root:not([data-has-sidebar]) .sl-markdown-content {
+  max-width: 50rem;
+  margin: 0 auto;
+  padding: 2.5rem 0 1rem;
+  border-top: 1px solid var(--edge);
+}
+:root:not([data-has-sidebar]) footer {
+  max-width: 50rem;
+  margin-inline: auto;
+}
+:root:not([data-has-sidebar]) main .content-panel {
+  padding-inline: clamp(1.25rem, 4.5vw, 4rem);
+}
+:root[data-has-sidebar] main .content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0;
+}
+:root[data-has-sidebar] main .content-panel:first-child {
+  padding-bottom: 1rem;
+}
+.sidebar-content .large {
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+.sidebar-content .top-level > li + li {
+  margin-top: 1.1rem;
+}
+.sidebar-content ul ul li {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.sidebar-content ul ul a {
+  padding: 0.43rem 0.85rem;
+  font-size: 0.91rem;
+  line-height: 1.55;
+  border-radius: 0.38rem;
+}
+.sidebar-content ul ul a[aria-current="page"] {
+  color: var(--sl-color-accent-high);
+  background: var(--sl-color-accent-low);
+  font-weight: 650;
+}
+.sl-markdown-content {
+  font-size: 1.035rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.sl-markdown-content:lang(ja) {
+  font-size: 1rem;
+  line-height: 1.88;
+  line-break: strict;
+  text-autospace: normal;
+}
+.sl-markdown-content h2 {
+  font-size: clamp(1.33rem, 2vw, 1.58rem);
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+}
+.sl-markdown-content .level-h2:not(:first-child) {
+  margin-top: 2.65rem;
+  border-top: 1px solid var(--edge);
+  padding-top: 1.65rem;
+}
+.sl-markdown-content .level-h3 {
+  margin-top: 1.8rem;
+}
+.sl-markdown-content h3 {
+  font-size: 1.14rem;
+}
+.sl-markdown-content li + li {
+  margin-top: 0.75rem;
+}
+.sl-markdown-content blockquote {
+  border: 0;
+  border-left: 3px solid var(--sl-color-accent);
+  padding: 1.1rem 1.4rem;
+  background: var(--tint);
+  border-radius: 0 0.5rem 0.5rem 0;
+  color: var(--sl-color-white);
+}
+.sl-markdown-content :not(pre) > code {
+  color: var(--sl-color-accent-high);
+  background: var(--tint);
+  padding: 0.14rem 0.3rem;
+  border-radius: 0.26rem;
+  font-size: 0.9em;
+}
+.sl-markdown-content a {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.23em;
+}
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  font-size: 0.95rem;
+  line-height: 1.65;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--edge);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+.sl-markdown-content table :is(th, td) {
+  padding: 0.85rem 1rem;
+  vertical-align: top;
+  border: 0;
+  text-align: left;
+}
+.sl-markdown-content table td {
+  border-top: 1px solid var(--edge);
+}
+.sl-markdown-content table th {
+  background: var(--tint);
+  color: var(--sl-color-white);
+  white-space: normal;
+}
+.sl-markdown-content td:first-child {
+  color: var(--sl-color-white);
+  font-weight: 500;
+}
+.sl-markdown-content tr:hover td {
+  background: color-mix(in srgb, var(--tint) 50%, transparent);
+}
+.sl-markdown-content .expressive-code {
+  font-size: 0.94rem;
+  --ec-frm-edTabBarBg: var(--tint);
+  --ec-frm-trmTtbBg: var(--tint);
+}
+.sl-markdown-content p:last-child:has(a[href$="llms.txt"]) {
+  margin-top: 2.8rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--edge);
+  font: 0.86rem/1.6 var(--mono);
+}
+@media (max-width: 48rem) {
+  :root {
+    --sl-nav-height: 3.65rem;
+  }
+  .sl-markdown-content table :is(th, td) {
+    padding: 0.65rem 0.5rem;
+    font-size: 0.89rem;
+  }
+  .sl-markdown-content table {
+    table-layout: fixed;
+  }
+  .sl-markdown-content blockquote {
+    padding: 0.9rem 1rem;
+  }
+  .sl-markdown-content .level-h2:not(:first-child) {
+    margin-top: 2rem;
+    padding-top: 1.3rem;
+  }
+}
+
+.sl-markdown-content .expressive-code {
+  margin-block: 1.35rem;
+}
+.sl-markdown-content .expressive-code pre {
+  border-radius: 0.6rem;
+}
+.sl-markdown-content .expressive-code .copy button {
+  opacity: 1;
+}
+@media (min-width: 68rem) {
+  header .header {
+    column-gap: 2rem;
+  }
+  header .header site-search button[data-open-modal] {
+    max-width: 22rem;
+  }
+}
+@media (max-width: 48rem) {
+  .sl-markdown-content table:has(th:nth-child(4)) {
+    table-layout: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .sl-markdown-content table:has(th:nth-child(4)) :is(td, th) {
+    padding: 0.6rem 0.3rem;
   }
 }

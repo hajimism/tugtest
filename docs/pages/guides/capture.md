@@ -1,24 +1,53 @@
 # Capture a historical fix
 
-Run from your project's root. Substitute `bun /path/to/tugtest/src/cli.ts` for `tug` when running from a checkout. Use trusted history. The command runs historical code and tests with your current environment.
+Save a real bug as a repeatable check. Tug restores one function to its parent version in a temporary copy. The surrounding code and dependencies stay current.
+
+## 1. Preview the change
+
+Run from your [project root](/tugtest/start/install/). Use trusted history because the command runs old code and tests. Choose a single-parent fix with an existing function and an added or changed test file. Both must still match the fix.
 
 ```sh
-tug capture --fix HEAD --auto
-tug capture --fix HEAD --target src/order.ts#shipping --tests tests/order.test.ts --write
-tug check && tug prove
-tug guard
+tug capture --fix HEAD --auto --json
 ```
 
-- Preview first. Select one existing changed function and one added or modified test file from a single-parent commit. Omit selectors when unambiguous. The selected function and test file must still match the fix.
-- Only the function reverts to its parent text. Other code and dependencies stay current. Review the edit and failing test before using `--write`. It creates a new ledger without overwriting existing files.
-- With `--json`, `improved: true` requires both test versions to pass on fixed code, two misses by the parent tests and two assertion failures by the fix tests on the inverse. A verified edit can also be saved when parent tests were absent, never reached the code or already caught it. Broken baselines and inconclusive runs prevent saving.
-- By default, guard replays saved defects every time, including the first CI run. You can update test bindings and descriptions. E108 flags a mismatch between the ID and recorded edit or source. If a refactor invalidates the anchor, retire the old claim with a reason and provide a replacement.
-- Multi-function reversals and automatic rename tracking are unsupported. See the [real fixes and negative control](https://github.com/hajimism/tugtest/blob/main/acceptance/dek/README.md).
+`--auto` ranks pairs by function and file names, skipping common test and fixture directories when choosing functions. It tries up to four pairs in order. Each run has its own timeout. If the selection is obvious, you can omit `--auto`.
 
-## Fixes touching several functions or tests
+## 2. Choose the right pair
 
-`tug capture --auto` ranks changed function/test pairs by name and file hints and checks up to four pairs sequentially. It excludes common test and fixture directories from automatic function selection. Only a confirmed detection by the fix tests triggers the parent comparison. Adjust the pair budget with `--limit 8`. Timeouts apply per invocation.
+Read `search.attempts` for the inverse, witnesses and `improved`. A complete search with exactly one verified pair allows `--auto --write`. The following results exit 1 without saving.
 
-`--auto --write` requires a complete search and exactly one verified pair. Multiple verified pairs (`ambiguous`), an exhausted budget (`incomplete`), or no verified pair (`unconfirmed`) exit 1 without writing. Inspect `search.attempts` in `--json` for witnesses and `improved`, then narrow with `--target` or `--tests`. `before: skipped` means the parent comparison was omitted.
+| Status | What to do |
+| --- | --- |
+| `ambiguous` | Several pairs verified. Specify `--target` and `--tests`. |
+| `incomplete` | Some pairs remain. Narrow the selection or raise the budget with `--limit 8`. |
+| `unconfirmed` | No pair verified. Check normal test failures, reach and assertions. |
 
-Saved defects can follow formatting changes when exactly one matching syntax node remains in the function. A multiline template edit can preserve unrelated additions when the surrounding lines still match. See `adapted` in `guard --json`. Duplicate matches and extracted logic require review. The ledger stays intact.
+If `splitCount` is at least two, [check each edit](/tugtest/guides/split/) before saving.
+
+## 3. Read the comparison
+
+Tug compares the parent tests only after the new tests catch the bug. `before: skipped` means the comparison was omitted.
+
+**Only `improved: true` establishes a gain.** Both test versions passed on fixed code. With the bug restored, the parent missed twice and the new test failed an assertion twice.
+
+A verified edit can still be saved if the parent tests were absent, never reached the code or already caught it. Broken baselines and inconclusive runs prevent saving.
+
+## 4. Save and verify
+
+Review the inverse and the failing assertion. Substitute your verified function and test below. Tug creates a new file and refuses to overwrite an existing ledger.
+
+```sh
+tug capture --fix HEAD --target src/order.ts#shipping --tests tests/order.test.ts --write
+```
+
+```sh
+tug check && tug prove && tug guard
+```
+
+## When the implementation changes
+
+By default, guard replays saved defects on every run, including the first. Update descriptions and test bindings as needed. Changing the recorded source or edit can invalidate the ID (E108).
+
+Formatting changes can still match a unique syntax node. A multiline template can preserve unrelated additions if the surrounding lines match. Look for `adapted` in `guard --json`. The ledger stays intact.
+
+Duplicate matches, moved logic and renamed functions require review. If the old bug can no longer be replayed, retire the claim with a reason and supply a replacement. Multi-function reversals are unsupported. See [real fixes and a negative control](https://github.com/hajimism/tugtest/blob/main/acceptance/dek/README.md).

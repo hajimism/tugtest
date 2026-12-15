@@ -2,7 +2,7 @@
 
 **Would your tests catch the bug you just fixed?**
 
-[Documentation](https://hajimism.github.io/tugtest/) · [Agent workflows](https://hajimism.github.io/tugtest/workflows/setup/) · [CLI reference](https://hajimism.github.io/tugtest/reference/capture/) · [日本語](./README.ja.md)
+[Documentation](https://hajimism.github.io/tugtest/) · [Agent workflows](https://hajimism.github.io/tugtest/workflows/setup/) · [CLI reference](https://hajimism.github.io/tugtest/reference/commands/) · [日本語](./README.ja.md)
 
 tugtest (`tug`) checks TypeScript tests by replaying a real bug from Git in a temporary copy. See which assertion catches it, then keep that check working across pull requests.
 

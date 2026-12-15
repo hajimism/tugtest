@@ -2,7 +2,7 @@
 
 **一度直した不具合が戻ったら、今のテストで気づけますか？**
 
-[ドキュメント](https://hajimism.github.io/tugtest/ja/) · [エージェントの設定](https://hajimism.github.io/tugtest/ja/workflows/setup/) · [CLI リファレンス](https://hajimism.github.io/tugtest/ja/reference/capture/) · [English](./README.md)
+[ドキュメント](https://hajimism.github.io/tugtest/ja/) · [エージェントの設定](https://hajimism.github.io/tugtest/ja/workflows/setup/) · [CLI リファレンス](https://hajimism.github.io/tugtest/ja/reference/commands/) · [English](./README.md)
 
 tugtest（`tug`）は Git に残る不具合を一時コピーで再現し、TypeScript のどのテストが検出したかを調べます。後の PR でも同じ不具合を検出できるか確認できます。
 

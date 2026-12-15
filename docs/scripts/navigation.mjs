@@ -13,6 +13,7 @@ export const sections = [
     "リファレンス",
     "reference",
     [
+      "commands",
       "capture",
       "guard",
       "find",

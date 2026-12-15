@@ -1,0 +1,124 @@
+---
+const swells = Array.from({ length: 8 }, (_, i) => i);
+const tires = [199, 279, 359];
+---
+
+<svg viewBox="0 0 560 350" fill="none" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="lines" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 4 4 0" stroke="currentColor" stroke-width=".9" />
+    </pattern>
+    <pattern id="light" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".8" fill="currentColor" />
+    </pattern>
+    <g id="wave" stroke-linecap="round" stroke-width="1.5">
+      <path d="M0 0q10-5 23 0t24 0m6 0h20m8 0q12 4 22 0m9 0h9" />
+    </g>
+    <g id="bird" stroke-width="2.4">
+      <path d="M0 0q10-2 15 6Q19-3 29-5" />
+    </g>
+  </defs>
+  <g stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M23 244h512M30 235h497M44 226h451" opacity=".45" />
+    <g opacity=".16" stroke-dasharray="2 6">
+      <path d="M36 192h490M48 91h418M131 44v239M429 30v251" />
+      <circle cx="302" cy="162" r="136" />
+      <circle cx="302" cy="162" r="145" />
+    </g>
+    <circle cx="385" cy="118" r="77" fill="var(--sun)" stroke="none" />
+    <path d="M307 103h51m-12 6h-40m89 35h74m-39 7h54m-98 9h62" stroke="var(--paper)" stroke-width="3" />
+    <path
+      d="M45 214q31-9 42-29l10 4 27-18 16 7 24-4 39 45M325 215l65-29 27 4 21-6 19 8 25-13 40 40"
+      fill="url(#light)"
+      opacity=".45"
+    />
+    <g stroke-width="1.8">
+      <use href="#bird" transform="translate(80 106) rotate(-8)" />
+      <use href="#bird" transform="translate(131 69) scale(.74)" />
+      <use href="#bird" transform="translate(148 99) scale(.53)" />
+      <path d="M400 222l15-7 9-5 9 1 12-10 8-1 14-6 25 6 7 9 23 5 9 8Z" fill="var(--paper)" />
+      <path d="M422 220l31-20 14-6 25 6 7 9 23 5 8 6Z" fill="url(#lines)" />
+      <path d="M449 201v-15l10-7 12 8v14Z" fill="var(--paper)" />
+      <path d="m444 188 15-11 13 9m-17 14v-8h4v6" stroke-width="3" />
+      <path d="M465 200l6-61h13l6 61Z" fill="var(--paper)" />
+      <path d="M469 152h16l2 14h-19Zm-3 27h22l1 12h-24Z" fill="var(--sun)" />
+      <path
+        d="M478 159v4m0 22v3m0-16v3M466 137h23v4h-23Zm3-2v-15h17v15m-21 1v-6h24v6m-12-15v8m-10-10 10-9 11 9ZM477 108v-7"
+        fill="currentColor"
+      />
+    </g>
+    <g stroke-width="2.6">
+      <path d="M377 217q80 44 172-17" stroke-width="4" />
+      <path d="M246 49v94m-18-58h40m-15 4 62 98M241 88l-91 114m155-36 77 33" stroke-width="1.6" />
+      <path d="M246 54c20-6 23 12 50 3l-12 10 11 7c-26 9-29-9-49-3Z" fill="var(--sun)" />
+      <circle cx="246" cy="48" r="3" fill="currentColor" />
+      <path d="M307 188l17-76 33 5-15 74Z" fill="var(--paper)" />
+      <path d="M314 148l36 6-3 15-36-6Z" fill="var(--sun)" />
+      <path d="M320 121l39 6 2-11-39-7Z" fill="var(--ink)" />
+      <path d="M351 99q5-18 26-12-1-13 23-9 8-17 36-11 15-12 44-8" stroke-width="1.6" />
+      <path d="M371 102q4-7 14-6m16-5q18 3 32-12m7-2h12m23-6h26" stroke-width="1.4" />
+      <path d="M180 200v-35h21l-6-45h90l4 50h54l13 34Z" fill="var(--paper)" />
+      <path d="M268 123h18l3 47h-20Zm34 48h39l10 31h-49Z" fill="url(#lines)" />
+      <path d="M188 123v-8h110v8Zm-12 47v-7h122v7Z" fill="var(--ink)" />
+      {[205, 226, 247, 271].map((x, i) => (
+        <path
+          transform={"translate(" + x + " 131)"}
+          d="M0 0h14l1 21H2Z"
+          fill={i === 3 ? "#8eae9c" : "var(--ink)"}
+        />
+      ))}
+      <path d="M212 114v-9h12v9m43 0v-6l11-6v12" fill="var(--paper)" />
+      <path d="M150 200v-18h24m-10 0v18m202 3v-16h21v15m-10-14v16M196 185h18m14-7h18v23h-18Z" />
+      <circle cx="272" cy="185" r="12" fill="var(--sun)" />
+      <circle cx="272" cy="185" r="5" fill="var(--paper)" />
+      <path d="M113 187q111 17 302 16l-19 47-241 8Q130 240 113 187Z" fill="var(--ink)" />
+      <path d="M122 211q133 17 285 11l-8 22H140Z" fill="var(--sun)" />
+      <path d="M108 184q133 20 311 15v8q-166 5-309-15Z" fill="var(--paper)" />
+      <path d="M140 202l7 13m-12-5 19-6" stroke="var(--paper)" stroke-width="3" />
+      {tires.map((x) => (
+        <g transform={"translate(" + x + " 217)"}>
+          <circle r="16" fill="var(--ink)" stroke="var(--paper)" stroke-width="1.6" />
+          <circle r="7" fill="var(--paper)" />
+          <path d="M-11-3q1-7 9-9" stroke="var(--paper)" stroke-width="1.5" />
+        </g>
+      ))}
+      <path
+        d="M42 249q24 1 38-9 11 9 25 2 18-18 40-9l21 11q19 9 41-1t42 1q14 9 33 2t32-1q20 8 36-1t24-3q20 9 37 2t31 2q24 7 48-4l10 7v15H42"
+        fill="var(--paper)"
+        stroke="none"
+      />
+      <path d="M42 249q24 1 38-9 11 9 25 2 18-18 40-9l21 11q19 9 41-1t42 1q14 9 33 2t32-1q20 8 36-1t24-3q20 9 37 2t31 2q24 7 48-4" />
+      <path d="M84 224q19-11 34-2m-16-10 6 2m-19 18h6m318 2q9-7 29-2" stroke-width="1.6" />
+    </g>
+    {swells.map((i) => (
+      <g
+        opacity={1 - i * 0.086}
+        transform={"translate(" + (i * 21 + (i % 2) * 21 + 22) + " " + (255 + i * 9) + ")"}
+      >
+        <use href="#wave" />
+        {i < 7 && <use href="#wave" x="130" />}
+        {i < 5 && <use href="#wave" x="260" />}
+        {i < 2 && <use href="#wave" x="389" />}
+      </g>
+    ))}
+    <path
+      d="M192 263h44m30 19h83m-124-8h52m65-9h59m-35 9h25m-35 17h26"
+      stroke="var(--sun)"
+      stroke-width="3"
+    />
+  </g>
+</svg>
+<style>
+  svg {
+    width: 100%;
+    display: block;
+    color: var(--sl-color-white);
+    --ink: #103e36;
+    --paper: var(--sl-color-bg);
+    --sun: #ed714c;
+  }
+  :global([data-theme="dark"]) svg {
+    --ink: #235348;
+    --sun: #e68462;
+  }
+</style>

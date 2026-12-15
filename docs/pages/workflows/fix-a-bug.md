@@ -20,11 +20,18 @@ In the [shipping demo](/tugtest/start/quickstart/), restoring `>` in place of `>
 }
 ```
 
-## 2. Decide what the evidence supports
+## 2. Decide what to do next
 
-- Only `improved: true` establishes a measured gain over passing parent tests. If the old test was absent, report only what the new test detects.
-- For `ambiguous` or `incomplete`, read `search.attempts` and [narrow the pair](/tugtest/guides/capture/). If `splitCount > 1`, [test each edit separately](/tugtest/guides/split/) before saving.
-- If the bug survives, test 100, rerun the ordinary tests, then include the new test in the fix commit before retrying. Respect the repository's history policy. For an inconclusive run, diagnose the runner. Stop and [ask](/tugtest/workflows/intent/) if the threshold is disputed.
+| Preview | Next step |
+| --- | --- |
+| `improved: true` | Report a measured gain over the passing parent tests. |
+| No parent test | Report only what the new test detects. |
+| `ambiguous` or `incomplete` | Read `search.attempts` and [narrow the pair](/tugtest/guides/capture/). |
+| `splitCount > 1` | [Check each edit](/tugtest/guides/split/) before saving. |
+| `survived` | Test 100, run the ordinary suite and include that test in the fix before retrying. |
+| `undetermined` | Investigate the runner before drawing conclusions. |
+
+Follow your repository's history policy. If the threshold is disputed, [ask the owner](/tugtest/workflows/intent/) before changing the test.
 
 ## 3. Keep the regression
 

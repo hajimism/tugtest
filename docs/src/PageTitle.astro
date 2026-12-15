@@ -1,0 +1,107 @@
+---
+import { sections } from "../scripts/navigation.mjs";
+const { data } = Astro.locals.starlightRoute.entry;
+const ja = Astro.currentLocale === "ja";
+const section = sections.find((s) => Astro.url.pathname.includes("/" + s[2] + "/"));
+const md = Astro.url.pathname.replace(/\/?$/, "/index.md");
+---
+
+{section && (
+  <div data-section>
+    <span>{section[ja ? 1 : 0]}</span>
+    <a
+      href={md}
+      data-copy-page
+      data-done={ja ? "コピーしました" : "Copied"}
+      data-failed={ja ? "Markdown を開く" : "Open Markdown"}
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        aria-hidden="true"
+      >
+        <rect x="7" y="7" width="10" height="11" rx="2" />
+        <path d="M12 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2" />
+      </svg>
+      <span aria-live="polite">{ja ? "Markdown をコピー" : "Copy Markdown"}</span>
+    </a>
+  </div>
+)}
+<h1 id="_top">{data.title}</h1>
+<script>
+  const link = document.querySelector<HTMLAnchorElement>("[data-copy-page]");
+  if (link && navigator.clipboard) {
+    const status = link.querySelector("span")!;
+    const original = status.textContent;
+    let timer: number;
+    link.addEventListener("click", async (event) => {
+      if (event.metaKey || event.ctrlKey || link.dataset.fallback) return;
+      event.preventDefault();
+      window.clearTimeout(timer);
+      try {
+        const data = fetch(link.href).then((response) => {
+          if (!response.ok) throw Error("Markdown unavailable");
+          return response.text();
+        });
+        if (window.ClipboardItem) {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              "text/plain": data.then((text) => new Blob([text], { type: "text/plain" })),
+            }),
+          ]);
+        } else await navigator.clipboard.writeText(await data);
+        status.textContent = link.dataset.done!;
+        timer = window.setTimeout(() => (status.textContent = original), 2200);
+      } catch {
+        link.dataset.fallback = "true";
+        status.textContent = link.dataset.failed!;
+      }
+    });
+  }
+</script>
+<style>
+  [data-section] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    margin-top: 0.65rem;
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+    font-size: 0.91rem;
+  }
+  a {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    padding: 0.4rem 0.65rem;
+    border: 1px solid var(--edge);
+    color: var(--sl-color-text);
+    text-decoration: none;
+    font-weight: 450;
+    font-size: 0.85rem;
+    border-radius: 0.4rem;
+  }
+  a:hover {
+    background: var(--tint);
+    border-color: var(--sl-color-accent);
+  }
+  h1 {
+    color: var(--sl-color-white);
+    font: 600 clamp(2rem, 3.5vw, 2.8rem)/1.3 var(--serif);
+    letter-spacing: -0.03em;
+    margin-top: 1.1rem;
+    text-wrap: pretty;
+  }
+  h1:lang(ja) {
+    font-size: clamp(1.65rem, 3.1vw, 2.3rem);
+    line-height: 1.48;
+    letter-spacing: 0;
+    word-break: auto-phrase;
+  }
+</style>

@@ -1,0 +1,44 @@
+---
+import Title from "@astrojs/starlight/components/SiteTitle.astro";
+const ja = Astro.currentLocale === "ja";
+const base = "/tugtest/" + (ja ? "ja/" : "");
+const links = [
+  ["start/quickstart/", ja ? "はじめに" : "Quickstart"],
+  ["workflows/setup/", ja ? "エージェント" : "Agents"],
+  ["reference/commands/", ja ? "コマンド" : "CLI"],
+];
+---
+
+<Title />
+<nav aria-label={ja ? "主要ページ" : "Main links"}>
+  {links.map(([path, label]) => (
+    <a href={base + path} aria-current={Astro.url.pathname === base + path ? "page" : undefined}>
+      {label}
+    </a>
+  ))}
+</nav>
+<style>
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 1.6rem;
+    margin-left: 2.1rem;
+  }
+  a {
+    color: var(--sl-color-text);
+    font-size: 0.94rem;
+    font-weight: 550;
+    text-decoration: none;
+  }
+  a:hover,
+  a[aria-current] {
+    color: var(--sl-color-text-accent);
+    text-decoration: underline;
+    text-underline-offset: 6px;
+  }
+  @media (max-width: 68rem) {
+    nav {
+      display: none;
+    }
+  }
+</style>
