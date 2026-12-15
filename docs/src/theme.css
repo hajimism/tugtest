@@ -244,3 +244,17 @@
     padding: 0.6rem 0.3rem;
   }
 }
+@media (max-width: 48rem) {
+  .sl-markdown-content .sl-heading-wrapper {
+    padding-inline-end: 1.3rem;
+  }
+}
+@media (max-width: 22rem) {
+  .expressive-code pre.wrap {
+    font-size: 0.86rem;
+  }
+  .expressive-code pre.wrap code {
+    font-size: inherit;
+    min-width: 0;
+  }
+}
