@@ -1,11 +1,11 @@
-# 一度直した不具合が戻ったら、今のテストで気づけますか？
+# そのバグが戻ったら、テストで気づけますか？
 
-tugtest は一時コピーで過去の不具合を再現し、TypeScript のどのテストが検出したかを記録します。後の PR でも同じ実験を繰り返せます。
+## エージェントへの依頼例
 
-## 目的から選ぶ
+> 直近の修正を元に戻したら、どのテストが失敗するか調べて。戻した変更と失敗したアサーションを見せてほしい。まだ保存はしないで。
 
-- Git と Bun で[送料無料の例を試す](/tugtest/ja/start/quickstart/)
-- [エージェントを設定する](/tugtest/ja/workflows/setup/)、または `capture` で[修正を検証する](/tugtest/ja/workflows/fix-a-bug/)
-- 台帳なしで `find` と `audit` を使い、[PR をレビューする](/tugtest/ja/workflows/review/)
-- [CI で修正を守る](/tugtest/ja/guides/action/)、または[失敗の原因を調べる](/tugtest/ja/workflows/ci/)
-- [JSON の仕様](/tugtest/ja/reference/json/)と[実プロジェクトでの検証結果](/tugtest/ja/evidence/results/)を読む
+まずは[送料のデモ](/tugtest/ja/start/quickstart/)を試すか、[エージェントを設定](/tugtest/ja/workflows/setup/)してください。信頼できるリポジトリで[修正を検証](/tugtest/ja/workflows/fix-a-bug/)し、[JSON の読み方](/tugtest/ja/reference/json/)に沿って結果を判断します。
+
+## さらに詳しく
+
+[コマンド一覧](/tugtest/ja/reference/commands/) · [GitHub Actions](/tugtest/ja/guides/action/) · [実プロジェクトでの検証](/tugtest/ja/evidence/results/) · [適用限界](/tugtest/ja/evidence/limits/)

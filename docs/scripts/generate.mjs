@@ -22,15 +22,25 @@ const code = (s) => "\x60" + s + "\x60";
 for (const prefix of ["", "ja/"]) {
   const t = (en, ja) => (prefix ? ja : en);
   function reference(name, c) {
+    const workflows = {
+      capture: "workflows/fix-a-bug",
+      guard: "workflows/ci",
+      find: "workflows/review",
+      audit: "workflows/review",
+      check: "guides/ledger",
+      prove: "guides/ledger",
+      ask: "workflows/intent",
+      decide: "workflows/intent",
+      help: "workflows/setup",
+      guide: "workflows/setup",
+    };
+    const guide = workflows[name];
+    const title = source(guide).split("\n")[0].slice(2);
     const rows = c.options.map((o) => {
       const description = t(o.description, jp.options[name + "." + o.name] ?? jp.options[o.name]);
       assert.ok(description, name + " " + o.name);
       return (
-        "| " +
-        code(o.flag.replaceAll("|", "\\|")) +
-        " | " +
-        description.replaceAll("|", "\\|") +
-        " |"
+        "| " + code(o.flag.replaceAll("|", "\\|")) + " | " + description.replaceAll("|", "\\|") + " |"
       );
     });
     const exits = Object.entries(c.exitCodes).map(([id, label]) => {
@@ -43,6 +53,16 @@ for (const prefix of ["", "ja/"]) {
       "# tug " + name,
       t(c.summary, jp.commands[name]),
       "~~~sh\n" + c.usage + "\n~~~",
+      "[" +
+        title +
+        "](/tugtest/" +
+        prefix +
+        guide +
+        "/) · [" +
+        t("All commands", "全コマンド") +
+        "](/tugtest/" +
+        prefix +
+        "reference/commands/)",
       "## " + t("Options", "オプション"),
       ["| " + t("Flag | Purpose", "フラグ | 用途") + " |", "|---|---|", ...rows].join("\n"),
       "## " + t("Examples", "使用例"),
@@ -76,8 +96,7 @@ for (const prefix of ["", "ja/"]) {
       slug + "index.md",
       body
         .replaceAll("](/tugtest/", "](" + origin)
-        .replace(/\]\((https:\/\/hajimism\.github\.io\/tugtest\/[^)]*\/)\)/g, "]($1index.md)") +
-        "\n",
+        .replace(/\]\((https:\/\/hajimism\.github\.io\/tugtest\/[^)]*\/)\)/g, "]($1index.md)") + "\n",
     );
     write(
       content + prefix + path + ".md",
@@ -99,10 +118,7 @@ for (const prefix of ["", "ja/"]) {
     index += "\n## " + t(en, ja) + "\n\n";
     for (const name of names) {
       const path = dir + "/" + name;
-      page(
-        path,
-        dir === "reference" && commands[name] ? reference(name, commands[name]) : source(path),
-      );
+      page(path, dir === "reference" && commands[name] ? reference(name, commands[name]) : source(path));
     }
   }
   asset(prefix + "llms.txt", index);

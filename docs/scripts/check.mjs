@@ -20,6 +20,7 @@ for (const prefix of ["", "ja/"]) {
     "workflows/setup",
     "guides/action",
     "concepts/evidence",
+    "reference/commands",
     "reference/json",
     "evidence/results",
     ...Object.keys(schema.commands).map((c) => "reference/" + c),
@@ -56,6 +57,18 @@ for (const file of articles) {
   const $ = load(read("dist/" + file));
   assert.equal($("html").attr("lang"), ja ? "ja" : "en");
   assert.equal($("h1").length, 1, file);
+  const home = /^(ja\/)?index.html$/.test(file);
+  if (!home) {
+    assert.equal($("[data-copy-page]").length, 1, file);
+    assert.equal($("[data-section]").length, 1, file);
+  } else {
+    assert.equal($("[data-value]").length, 2, file);
+    assert.equal($("main nav a").length, 6, file);
+  }
+  if (file.endsWith("reference/commands/index.html")) {
+    for (const name of Object.keys(schema.commands))
+      assert.ok($('main a[href$="/reference/' + name + '/"]').length, name);
+  }
   const alt = "/tugtest/" + other.slice(0, -10);
   assert.ok(
     $("starlight-lang-select option")
@@ -68,6 +81,16 @@ for (const file of articles) {
   );
   const md = file.replace(/html$/, "md");
   assert.ok(read("dist/" + (ja ? "ja/" : "") + "llms.txt", "utf8").includes(base + md), md);
+  if (file.endsWith("guides/capture/index.html") || file.endsWith("guides/split/index.html")) {
+    const steps = $("main pre")
+      .map((_, el) => $(el).text())
+      .get();
+    assert.ok(steps[0].includes("--json") && !steps[0].includes("--write"), file);
+    assert.ok(
+      steps.slice(1).some((step) => step.includes("--write")),
+      file,
+    );
+  }
   const command = schema.commands[file.match(/reference\/([^/]+)\//)?.[1]];
   if (command) {
     const flags = $("tbody tr td:first-child")

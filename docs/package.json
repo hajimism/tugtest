@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun scripts/generate.mjs && astro build && bun scripts/check.mjs && bun scripts/verify-example.mjs",
+    "build": "bun scripts/generate.mjs && astro build --force && bun scripts/check.mjs && bun scripts/verify-example.mjs",
     "dev": "bun scripts/generate.mjs && astro dev",
     "preview": "astro preview"
   },
